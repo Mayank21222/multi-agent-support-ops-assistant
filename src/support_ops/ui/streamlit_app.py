@@ -15,6 +15,17 @@ from pathlib import Path
 import requests
 import streamlit as st
 
+# Streamlit does not automatically read .env. Load it so local runs and
+# embedded mode pick up the same settings as the API/CLI.
+try:
+    from dotenv import load_dotenv
+
+    from support_ops.config import PROJECT_ROOT
+
+    load_dotenv(PROJECT_ROOT / ".env")
+except Exception:  # noqa: BLE001 - .env is optional
+    pass
+
 DEFAULT_USER = "cust_001"
 
 st.set_page_config(
