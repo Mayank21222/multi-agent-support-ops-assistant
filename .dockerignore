@@ -10,3 +10,6 @@ reports
 *.sqlite
 *.db
 .DS_Store
+frontend
+.vercel
+api

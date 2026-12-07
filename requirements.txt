@@ -1,13 +1,12 @@
-# Streamlit Community Cloud dependencies.
+# Runtime dependencies for the FastAPI service.
 #
-# The project itself is not installed with `-e .` here: Community Cloud builds
-# with uv, which skips editable requirements. The root `streamlit_app.py` shim
-# adds `src/` to sys.path instead. Keep this list in sync with `pyproject.toml`.
+# Vercel installs this file for the Python function in api/index.py, and the
+# Docker image uses it too. Keep in sync with pyproject.toml. The console in
+# frontend/ is built with npm instead.
 langgraph==0.6.11
 langgraph-checkpoint-sqlite>=2.0.10,<3
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
-streamlit>=1.40,<2
 pydantic>=2.8,<3
 pydantic-settings>=2.4,<3
 httpx>=0.27,<1

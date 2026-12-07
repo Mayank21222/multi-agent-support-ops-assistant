@@ -9,7 +9,10 @@ worker. Workers use validated synthetic tools. High-value refunds pause in a
 LangGraph `interrupt()` and can resume only through an explicit reviewer
 decision. All state is checkpointed in SQLite; a separate durable queue handles
 background work with retries, exponential backoff, and dead-lettering. FastAPI
-and Streamlit sit on top.
+owns the workflow; a React console is the reviewer surface.
+
+**Live demo:** <https://support-ops-assistant.vercel.app> — Vercel hosts the
+static console and the FastAPI service as one project.
 
 > Everything is synthetic. There are no paid APIs, no real customers, no real
 > invoices, and no real refunds. The refund threshold (₹100) is an illustrative
@@ -166,18 +169,19 @@ the graph small makes routing accuracy, state, and failure modes testable.
   max attempts, dead-letter, history, requeue. Optional Celery/Redis adapter.
 - FastAPI endpoints for tasks, clarifications, approvals, memory, jobs, health,
   and evaluation.
-- Streamlit reviewer console: chat, approval queue, task history, memory, jobs,
-  evaluation. Deployable as one Streamlit app (embedded API) or split from the
-  API; see [`docs/deployment.md`](docs/deployment.md).
+- React + TypeScript reviewer console (Vite): new request, approval queue, task
+  history, memory, job queue and evaluation. It is a static SPA and a thin HTTP
+  client; no workflow logic is duplicated in the browser. See
+  [`frontend/`](frontend) and [`docs/deployment.md`](docs/deployment.md).
 - Optional free-tier Google Gemini provider, local Ollama, and a transparent
   fallback wrapper. The provider actually used is always recorded.
 - Optional PostgreSQL checkpointer and ChromaDB memory adapters.
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 76 pytest tests covering approval safety, memory isolation, queue semantics,
+- 80 pytest tests covering approval safety, memory isolation, queue semantics,
   routing, guardrails, tools, API contracts, Gemini parsing, and the evaluation
   itself.
-- Docker Compose for API + UI, with an optional local Ollama service.
+- Docker Compose for API + static console, with an optional local Ollama service.
 - No paid APIs. Gemini free tier, local Ollama, or the deterministic baseline.
 
 ---
@@ -212,31 +216,40 @@ workaround when installed normally.
 
 Open http://localhost:8000/docs for the interactive OpenAPI schema.
 
-### Run the UI
+### Run the console
 
 In a second terminal:
 
 ```bash
-API_BASE_URL=http://localhost:8000 .venv/bin/python -m streamlit run src/support_ops/ui/streamlit_app.py
+make install-web      # once
+make web              # Vite dev server on http://localhost:5173
 ```
 
-Open http://localhost:8501. The UI is a thin HTTP client; no business logic is
+The dev server proxies `/api` to `http://127.0.0.1:8000`, so the browser sees a
+single origin. The console is a thin HTTP client; no business logic is
 duplicated there.
 
-To run the UI as a self-contained app (it starts the same FastAPI service in
-the Streamlit process — the mode used for the Streamlit Community Cloud demo):
+Set `VITE_API_BASE` at build time to point a production build at a different
+API host, and `VITE_API_KEY` if the API requires `X-API-Key`.
+
+### Deploy on Vercel
+
+The repository deploys as **one** Vercel project: the Vite console is served as
+static files and the FastAPI app runs as a Python service. `vercel.json`
+declares both services and routes `/api/*` to the backend, everything else to
+the console.
 
 ```bash
-make ui-embedded
+npm --prefix frontend install
+vercel link          # once, to your own account
+vercel env add GEMINI_API_KEY production
+vercel --prod
 ```
 
-### Deploy the Streamlit app
-
-A real deployment guide is in [`docs/deployment.md`](docs/deployment.md):
-Streamlit Community Cloud with an embedded API and optional free-tier Gemini
-key, or a split deployment with the API on Render/Docker. `.streamlit/secrets.toml.example`
-and `requirements.txt` are included. The repo does not contain a live public
-URL or credentials, so nothing is claimed as deployed here.
+Set `LLM_PROVIDER=auto` and `GEMINI_MODEL=gemini-2.5-flash` in the project too
+if you want the Gemini path. On Vercel only `/tmp` is writable, so SQLite lives
+in the function instance and resets on a cold start; `docs/deployment.md`
+explains the durable variants (Docker, Render, persistent disk/Postgres).
 
 ### Tests
 
@@ -244,16 +257,17 @@ URL or credentials, so nothing is claimed as deployed here.
 .venv/bin/python -m pytest
 ```
 
-Expected: `76 passed`. The suite uses temporary databases and does not touch
+Expected: `78 passed, 2 skipped`. The suite uses temporary databases and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
 or network access is required.
 
 ### Docker
 
 ```bash
+npm --prefix frontend install && npm --prefix frontend run build
 docker compose up --build
-# API  → http://localhost:8000/docs
-# UI   → http://localhost:8501
+# API      → http://localhost:8000/docs
+# console  → http://localhost:3000
 ```
 
 The compose file defaults to `LLM_PROVIDER=rulebased` so it works without a
@@ -261,12 +275,12 @@ model. To use free-tier Gemini or Ollama inside Docker:
 
 ```bash
 # Gemini
-LLM_PROVIDER=auto GEMINI_API_KEY="$GEMINI_API_KEY" docker compose up -d api ui
+LLM_PROVIDER=auto GEMINI_API_KEY="$GEMINI_API_KEY" docker compose up -d api web
 
 # Ollama
 docker compose --profile ollama up -d ollama
 docker compose exec ollama ollama pull qwen2.5:7b
-LLM_PROVIDER=auto OLLAMA_BASE_URL=http://ollama:11434 docker compose up -d api ui
+LLM_PROVIDER=auto OLLAMA_BASE_URL=http://ollama:11434 docker compose up -d api web
 ```
 
 ---
@@ -294,10 +308,10 @@ All settings are environment variables (see `.env.example`).
 | `QUEUE_BACKOFF_CAP_SECONDS` | `60` | Delay cap. |
 | `ENABLE_CHROMA` | `false` | Optional semantic memory. |
 | `REPORTS_PATH` | `reports` | Evaluation output directory. |
-| `API_BASE_URL` | `http://localhost:8000` | UI → API address (split mode). |
+| `CORS_ALLOW_ORIGINS` | `*` | Comma-separated browser origins allowed to call the API. |
 
-UI-only deployment variables (environment or Streamlit secrets):
-`SUPPORT_OPS_MODE=api|embedded`, `EMBEDDED_API_PORT` (default `8000`).
+Console build-time variables (Vite): `VITE_API_BASE` (default `/api`) and
+`VITE_API_KEY` (sent as `X-API-Key` when set).
 
 The provider actually used is stored on each task and printed in every
 evaluation report. An `auto` run that falls back reports
@@ -530,17 +544,20 @@ src/support_ops/
   semantic.py           optional Chroma index
   queue/                queue interface, SQLite worker, Celery adapter
   evaluation/           dataset loader and runner
-  ui/streamlit_app.py   reviewer console (api or embedded mode)
-  ui/embedded.py        starts FastAPI inside Streamlit for one-app deploys
   demo.py               60-second scripted demo
+frontend/               React + TypeScript console (Vite)
+  src/App.tsx           tab shell and health polling
+  src/components/       request, approvals, tasks, memory, jobs, evaluation
+  src/api.ts            fetch client for /api
+api/index.py            Vercel Python entry point (FastAPI as a service)
+vercel.json             two services: Vite console + FastAPI
+requirements.txt        Python runtime dependencies (Vercel and Docker)
 data/
   synthetic/support_data.json
   evaluation/support_tasks.jsonl
 tests/                  80 pytest tests
 docs/architecture.md    deeper design notes
-docs/deployment.md      Streamlit Cloud + Gemini deployment guide
-streamlit_app.py        Streamlit Cloud entry shim (adds src/ to sys.path)
-requirements.txt        Streamlit Community Cloud dependencies
+docs/deployment.md      Vercel + Docker + durable deployment guide
 ```
 
 ---
@@ -554,7 +571,7 @@ requirements.txt        Streamlit Community Cloud dependencies
 | Approval policy enforced in Python | The ₹100 threshold (illustrative) |
 | Durable queue, retries, backoff, dead letters | Email/CRM/ticketing integrations (none) |
 | Pydantic validation and safe fallbacks | The knowledge base articles |
-| Real Gemini/Ollama calls when configured | No hosted public URL or committed API key in this repo |
+| Real Gemini/Ollama calls when configured | No committed API key; the hosted demo runs on synthetic data |
 | Evaluation runner, metrics, reports | Celery/Postgres/Chroma are implemented adapters but not part of the default tested path |
 
 No metric here is extrapolated, invented, or copied from a marketing claim.
@@ -572,13 +589,15 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
 - Optional API-key auth is built in (`API_KEY` / `API_KEYS`, sent as
   `X-API-Key`), but there is no role-based access control and approval is
   single-reviewer. Add reviewer roles before exposing the API widely.
-- Streamlit is a reviewer console, not a production frontend.
+- The React console has no authentication of its own. Enable `API_KEY` and
+  serve it behind your own auth proxy before exposing real data.
 - The queue's automatic in-process worker is disabled in tests to keep timing
   deterministic; API/UI jobs are processed by `/jobs/run-due` or the worker
   thread.
-- Embedded Streamlit mode stores SQLite in the container. A restart clears
-  tasks, approvals, memory and queue history. Use the split API deployment and a
-  persistent disk/database for durability.
+- The Vercel deployment is serverless: SQLite lives in `/tmp` per function
+  instance, so a cold start clears tasks, approvals, memory and queue history.
+  Use the Docker or Render deployment with a persistent disk/database for
+  durability.
 - Gemini free-tier quota and model availability can change; `auto` falls back
   loudly when a call fails. Full evaluations should set
   `GEMINI_MIN_INTERVAL_SECONDS=6` to avoid HTTP 429s.
@@ -597,10 +616,11 @@ CI-recorded model run with variance across seeds/temperatures.
 - **Architecture:** Mermaid diagram above and
   [`docs/architecture.md`](docs/architecture.md).
 - **Evaluation:** 41 fixed tasks, generated JSON/Markdown reports in `reports/`.
-- **Deployment:** one-app Streamlit Community Cloud mode plus a split API
-  deployment, documented in [`docs/deployment.md`](docs/deployment.md).
-- **One-command startup:** `make docker-up` (API + UI), `make ui-embedded`
-  (single Streamlit process), or `make demo` (no container).
+- **Deployment:** live on Vercel as one project (static console + FastAPI
+  service), with Docker and Render variants in
+  [`docs/deployment.md`](docs/deployment.md).
+- **One-command startup:** `make docker-up` (API + console), `make web` (Vite
+  dev server against a local API), or `make demo` (no container).
 
 ### Verified engineering highlights
 
@@ -620,7 +640,7 @@ CI-recorded model run with variance across seeds/temperatures.
 | Problem and intended user | Complete | "Problem and intended user" |
 | Demo link or 60-second video | Script + transcript | `support_ops.demo`, `docs/demo-transcript.txt` |
 | Architecture diagram | Complete | Mermaid diagram, `docs/architecture.md` |
-| Streamlit deployment path | Complete, not publicly hosted | `docs/deployment.md`, embedded mode, `requirements.txt` |
+| Deployment path | Complete and live | <https://support-ops-assistant.vercel.app>, `vercel.json`, `docs/deployment.md` |
 | Evaluation table with measured numbers | Complete (rule-based; Ollama report linked) | `reports/`, evaluation section |
 | Design decisions and rejected alternatives | Complete | "Design decisions" section |
 | One real failure and its fix | Complete | Evaluation isolation bug; approval replay hazard |
@@ -635,7 +655,7 @@ CI-recorded model run with variance across seeds/temperatures.
 |---|---|
 | `ModuleNotFoundError: support_ops` | Reinstall with `.venv/bin/pip install -e .`, or run with `PYTHONPATH=src`. |
 | Ollama unavailable | Start `ollama serve`, `ollama pull qwen2.5:7b`, or set `LLM_PROVIDER=rulebased`. |
-| UI says API unavailable | Start the API first; check `API_BASE_URL`. |
+| Console says API unavailable | Start the API first; check `VITE_API_BASE` and `CORS_ALLOW_ORIGINS`. |
 | Approval decision returns 409 | The workflow is no longer paused, or the approval was already decided. |
-| Ports in use | Change `--port 8000` / Streamlit `--server.port`. |
+| Ports in use | Change `--port 8000` / Vite `server.port`. |
 | Stale demo data | Delete `var/` (synthetic local data only). |

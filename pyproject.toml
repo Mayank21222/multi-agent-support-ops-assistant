@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "support-ops-assistant"
 version = "0.1.0"
-description = "Multi-agent support and operations assistant with LangGraph, approvals, memory, and a durable job queue"
+description = "Multi-agent support and operations assistant with LangGraph, approvals, memory, a durable job queue and a React reviewer console"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -16,7 +16,6 @@ dependencies = [
   "langgraph-checkpoint-sqlite>=2.0.10,<3",
   "fastapi>=0.115,<1",
   "uvicorn[standard]>=0.30,<1",
-  "streamlit>=1.40,<2",
   "pydantic>=2.8,<3",
   "pydantic-settings>=2.4,<3",
   "httpx>=0.27,<1",

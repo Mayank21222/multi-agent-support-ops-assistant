@@ -1,4 +1,5 @@
-# Optional split deployment: API on Render, Streamlit console on Community Cloud.
+# Optional split deployment: API on Render, static React console on Vercel or
+# any static host (set VITE_API_BASE to this service's URL when building).
 # Render free instances have ephemeral local storage, so SQLite data and pending
 # approvals do not survive a redeploy/restart. Use a paid disk or PostgreSQL for
 # durable operation. Set GEMINI_API_KEY in the Render dashboard (sync: false).

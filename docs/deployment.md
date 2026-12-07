@@ -1,15 +1,14 @@
-# Deploying the Streamlit console
+# Deploying the console and the API
 
-There are two supported deployments. Both use the same code and the same
-FastAPI service; they differ only in where the API runs.
+The system has two deployable pieces:
 
-| Mode | Use when | Persistence |
+| Piece | What it is | Needs |
 |---|---|---|
-| **Embedded** (`SUPPORT_OPS_MODE=embedded`) | One Streamlit Community Cloud app, demo | Temporary container storage; resets on restart |
-| **Split API** (`SUPPORT_OPS_MODE=api`) | API on Render/Railway/Fly/VM, UI on Streamlit Cloud | Depends on the API host's disk/database |
+| `frontend/` | React + TypeScript SPA (Vite), static files | A static host, an API base URL |
+| `src/support_ops/api/` | FastAPI service: workflow, approvals, memory, queue | Python, writable storage |
 
-The UI never reimplements routing, approvals or queue logic. Even embedded mode
-starts the real FastAPI app and talks to it over HTTP.
+Both can live in one Vercel project, or be split. The browser is always a thin
+HTTP client; no routing, approval or queue logic exists in the UI.
 
 ## 1. Free-tier Gemini key
 
@@ -28,86 +27,91 @@ starts the real FastAPI app and talks to it over HTTP.
    .venv/bin/python -m support_ops.demo --provider gemini
    ```
 
-   Free-tier requests are rate-limited. The provider retries HTTP 429 using
-   Gemini's `Retry-After` / `RetryInfo` delay. For a full 41-task evaluation,
-   pace the calls so the run stays under the per-minute quota:
+Free-tier requests are rate-limited. The provider retries HTTP 429 using
+Gemini's `Retry-After` / `RetryInfo` delay. For a full 41-task evaluation, pace
+the calls so the run stays under the per-minute quota:
 
-   ```bash
-   GEMINI_MIN_INTERVAL_SECONDS=6 \
-     .venv/bin/python -m support_ops.evaluation.runner --provider gemini
-   ```
+```bash
+GEMINI_MIN_INTERVAL_SECONDS=6 \
+  .venv/bin/python -m support_ops.evaluation.runner --provider gemini
+```
 
-   `GEMINI_MIN_INTERVAL_SECONDS=0` (the default) is right for interactive use.
+`GEMINI_MIN_INTERVAL_SECONDS=0` (the default) is right for interactive use.
 
 `auto` tries Gemini first when a key is present, then a local Ollama model,
 then the clearly-labelled deterministic baseline. The provider actually used is
-stored on every task and printed in `/health`, the UI sidebar and evaluation
-reports. A Gemini failure in `auto` is recorded as
+stored on every task and printed in `/health`, the console sidebar and
+evaluation reports. A Gemini failure in `auto` is recorded as
 `gemini:<model>+rulebased-fallback`; it is never hidden.
 
-Free-tier quotas and model availability can change. If Gemini returns HTTP 429,
-the provider raises `gemini_rate_limit` and `auto` falls back. The project has
-no paid-API path.
+## 2. Vercel (one project: static console + Python API)
 
-## 2. Streamlit Community Cloud (single app, embedded mode)
+`vercel.json` declares two [services](https://vercel.com/docs/services):
 
-This is the fastest way to publish a clickable demo.
+```json
+{
+  "services": {
+    "web": { "root": "frontend/", "framework": "vite" },
+    "api": { "root": ".", "framework": "fastapi", "entrypoint": "api.index:app" }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": { "service": "api" } },
+    { "source": "/(.*)", "destination": { "service": "web" } }
+  ]
+}
+```
 
-1. Push this repository to GitHub. Do **not** push `.env` or
-   `.streamlit/secrets.toml`; both are gitignored.
-2. Go to <https://share.streamlit.io> → **Create app** → **Deploy a public app
-   from GitHub**.
-3. Select the repository, branch, and set:
+`api/index.py` is the bridge: it puts `src/` on `sys.path`, points SQLite at
+`/tmp`, disables the in-process queue worker, and strips the `/api` prefix so
+the FastAPI routes are identical to a self-hosted deployment.
 
-   ```text
-   Main file path: streamlit_app.py
-   ```
+Deploy:
 
-   The root `streamlit_app.py` is a thin shim: it adds `src/` to `sys.path`
-   and runs the real console under `src/support_ops/ui/`. Use it (not the
-   nested file) on Community Cloud.
+```bash
+npm --prefix frontend install          # once
+vercel link                            # once, to your account
+vercel env add LLM_PROVIDER production # auto
+vercel env add GEMINI_MODEL production # gemini-2.5-flash
+vercel env add GEMINI_API_KEY production
+vercel --prod
+```
 
-4. In **Advanced settings**, choose Python **3.11 or newer** (3.12 is a good
-   default). Then open **Secrets** and paste:
+Then check:
 
-   ```toml
-   SUPPORT_OPS_MODE = "embedded"
-   LLM_PROVIDER = "auto"
-   GEMINI_API_KEY = "your-free-tier-key"
-   GEMINI_MODEL = "gemini-2.5-flash"
-   ```
+```bash
+curl https://<your-app>.vercel.app/api/health
+# {"status":"ok","provider":"gemini:gemini-2.5-flash", ...}
+```
 
-5. Deploy. On first load the app starts the FastAPI service on
-   `127.0.0.1:8000` inside the Streamlit container, waits for `/health`, then
-   renders the console. The first paint can take a few seconds.
+### Serverless limitations (stated in the console)
 
-`requirements.txt` lists the runtime dependencies explicitly. It does **not**
-use `-e .`: Community Cloud builds with uv, which silently skips editable
-requirements. The root shim supplies the import path instead. No paid package
-is required.
+- Vercel functions get a read-only filesystem except `/tmp`, and each instance
+  has its own `/tmp`. SQLite therefore lives in `/tmp/support-ops/`: data
+  survives while an instance stays warm and is lost on a cold start.
+- The queue worker thread is disabled; `POST /jobs/run-due` processes due jobs
+  synchronously.
+- A request that creates a task and a later request that lists tasks can land on
+  different instances. The console is a demo of the workflow, not a durable
+  store.
+- Rebuilds and cold starts are a few seconds slower while Python dependencies
+  load.
 
-### Embedded-mode limitations (stated in the UI)
+For durable operation use section 3 or 4 and set `VITE_API_BASE` in the
+frontend build to the API origin.
 
-- SQLite lives in the container. A redeploy or host restart clears tasks,
-  approvals, memory and queue history.
-- The app is a single-process demo. It is not multi-tenant and has no auth.
-- Streamlit Cloud may sleep idle apps; the first request after sleep is slower.
-- Do not use this mode for real refunds or real customer data.
+## 3. Docker (durable, single host)
 
-## 3. Split API deployment (durable path)
+```bash
+npm --prefix frontend install && npm --prefix frontend run build
+docker compose up --build
+# console → http://localhost:3000
+# API     → http://localhost:8000/docs
+```
 
-Host the API separately, then point Streamlit Cloud at it.
+`docker-compose.yml` runs the API with a named volume for `var/` and serves the
+built console through nginx, which proxies `/api` to the API container.
 
-### API on Render
-
-`render.yaml` is included. Create a Render Blueprint from the repository, set
-`GEMINI_API_KEY` in the dashboard, and wait for `/health` to report `ok`.
-
-> Render free web services have ephemeral disk. Add a persistent disk or move
-> repositories to PostgreSQL for durable approvals/checkpoints. The Postgres
-> checkpointer adapter exists; the business tables are SQLite in this project.
-
-### API on any Docker host
+API only:
 
 ```bash
 docker build -t support-ops-api .
@@ -118,41 +122,43 @@ docker run -p 8000:8000 \
   support-ops-api
 ```
 
-### UI on Streamlit Cloud, API elsewhere
+## 4. Split: API on Render, console on any static host
 
-Set the main file as above, then use these secrets:
+`render.yaml` deploys the API as a Docker web service with `/health` as the
+health check. Set `GEMINI_API_KEY` in the Render dashboard.
 
-```toml
-SUPPORT_OPS_MODE = "api"
-API_BASE_URL = "https://your-api-host.example.com"
-```
+> Render free web services have ephemeral disk. Add a persistent disk or move
+> repositories to PostgreSQL for durable approvals/checkpoints. The Postgres
+> checkpointer adapter exists; the business tables are SQLite in this project.
 
-No Gemini key is needed in the UI when the API owns the model call.
-
-## 4. Local deployment commands
+Point the console at it at build time:
 
 ```bash
-# 1. Split mode: API + UI in two terminals
-make api
-make ui
-
-# 2. Embedded mode: one process, same as the cloud demo
-make ui-embedded
-
-# 3. Everything in Docker
-docker compose up --build
+VITE_API_BASE="https://your-api.onrender.com" npm --prefix frontend run build
 ```
 
-The UI is then at <http://localhost:8501> and the API docs at
-<http://localhost:8000/docs>.
-
-## 5. Smoke test after deployment
+Because the console and API are then on different origins, allow it explicitly:
 
 ```bash
-curl -s https://your-host/health
+CORS_ALLOW_ORIGINS="https://your-console.example.com"
+```
+
+## 5. Local development
+
+```bash
+make api            # FastAPI on :8000
+make web            # Vite dev server on :5173, proxies /api to :8000
+```
+
+The Vite dev server proxy is why there are no CORS surprises locally.
+
+## 6. Smoke test after deployment
+
+```bash
+curl -s https://your-host/api/health
 # {"status":"ok","provider":"gemini:gemini-2.5-flash", ...}
 
-curl -s https://your-host/tasks \
+curl -s https://your-host/api/tasks \
   -H 'content-type: application/json' \
   -d '{"user_id":"cust_001","message":"Please refund ₹500 for invoice INV-1001 because I was double charged."}'
 # status=waiting_for_approval, approval object present, no refund row
@@ -161,3 +167,9 @@ curl -s https://your-host/tasks \
 A high-value refund must pause. If it completes immediately, the deployment is
 using code or configuration that bypasses the approval gate; stop and inspect
 `REFUND_AUTO_APPROVAL_LIMIT_INR` and the tool-layer checks.
+
+## 7. Optional API-key auth
+
+Set `API_KEY` (or `API_KEYS`, comma-separated) on the API and
+`VITE_API_KEY` at frontend build time. All non-health endpoints then require
+`X-API-Key`. CORS preflight requests are exempt so browsers can still negotiate.

@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from ..config import Settings, get_settings
@@ -91,8 +92,24 @@ def create_app(
         lifespan=lifespan,
     )
 
-    configured_keys = []
     _settings = settings if settings is not None else get_settings()
+    # The browser console is served from a different origin (Vite dev server,
+    # Vercel static hosting, or a split deployment), so CORS is part of the API
+    # contract rather than an afterthought.
+    allowed_origins = [
+        origin.strip() for origin in (_settings.cors_allow_origins or "*").split(",") if origin.strip()
+    ] or ["*"]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["*"],
+        max_age=600,
+    )
+
+    configured_keys = []
     if _settings.api_key.strip():
         configured_keys.append(_settings.api_key.strip())
     for part in (_settings.api_keys or "").split(","):
@@ -104,7 +121,8 @@ def create_app(
     @app.middleware("http")
     async def _api_key_guard(request: Request, call_next):
         public_paths = {"/health", "/docs", "/redoc", "/openapi.json"}
-        if configured_keys and request.url.path not in public_paths:
+        # Browser preflight requests never carry the API key.
+        if configured_keys and request.method != "OPTIONS" and request.url.path not in public_paths:
             supplied = request.headers.get("x-api-key", "")
             supplied_bytes = supplied.encode("utf-8")
             if not any(

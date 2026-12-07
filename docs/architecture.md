@@ -188,8 +188,13 @@ broker can deliver a message more than once.
 - No authentication or RBAC. Do not expose the API publicly as-is.
 - Prompt-injection text is treated as data; policy lives outside the model.
 - Sensitive request previews are masked/truncated in events.
-- `GEMINI_API_KEY` is read from the environment/Streamlit secrets, sent only in
-  the `x-goog-api-key` header, and excluded from `describe`, task rows and logs.
+- `GEMINI_API_KEY` is read from the environment (`.env` locally, project
+  environment variables on Vercel/Render), sent only in the `x-goog-api-key`
+  header, and excluded from `describe`, task rows and logs.
+- The console is a static SPA on a different origin, so the API sends CORS
+  headers. Set `CORS_ALLOW_ORIGINS` to explicit origins for a private deployment.
+- API-key auth (`API_KEY`/`API_KEYS`) is compared in constant time and skips
+  CORS preflight requests, which never carry the key.
 - The API binds to localhost by default in docs; Docker binds 0.0.0.0 for the
   container, so put it behind a trusted network.
 - SQLite files contain synthetic data only, but treat them as sensitive if you
@@ -208,7 +213,7 @@ broker can deliver a message more than once.
 ## 11. High-level design (HLD)
 
 Components:
-- **UI (Streamlit)**: reviewer console, HTTP client only.
+- **UI (React SPA)**: reviewer console, static files, HTTP client only.
 - **API (FastAPI)**: routes, validation, dependency injection.
 - **Runtime**: composition root; owns DB, memory, provider, toolbox, graph, queue.
 - **Graph (LangGraph)**: supervisor + workers + approval gate; checkpointed in SQLite/Postgres.
@@ -230,4 +235,10 @@ Data flow: Request → validate_input → supervisor → worker → validate_res
 - Checkpointer: SqliteSaver/PostgresSaver keyed by thread_id.
 - Queue: SQLiteJobQueue with BEGIN IMMEDIATE claiming; CeleryJobQueue adapter.
 
-Deployment: embedded mode runs FastAPI in-process; split mode uses API_BASE_URL. Docker Compose for API+UI; Render for API; Streamlit Cloud for UI.
+Deployment: one Vercel project with two services (Vite static console + FastAPI
+function, `/api/*` routed to the backend); Docker Compose runs the API with a
+persistent volume plus nginx serving the console; Render hosts the API alone
+when split. The console's API origin is a Vite build-time value
+(`VITE_API_BASE`). On serverless, SQLite is redirected to `/tmp` and the queue
+worker is disabled because instances are ephemeral and the filesystem is
+read-only elsewhere.

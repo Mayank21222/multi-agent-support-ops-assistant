@@ -82,6 +82,10 @@ class Settings(BaseSettings):
     api_base_url: str = "http://localhost:8000"
     api_key: str = ""
     api_keys: str = ""
+    # Comma-separated browser origins allowed to call the API. The console is a
+    # static SPA, so it is normally served from a different origin than the API
+    # (Vercel static host, local Vite dev server, or a split deployment).
+    cors_allow_origins: str = "*"
 
     # ------------------------------------------------------------------
     @field_validator("ollama_base_url", "gemini_base_url")

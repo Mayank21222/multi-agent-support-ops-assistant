@@ -1,14 +1,21 @@
 PY ?= .venv/bin/python
+NPM ?= npm
 
-.PHONY: install test eval eval-ollama eval-gemini demo demo-gemini api ui ui-embedded docker-up docker-down
+.PHONY: install install-web test lint eval eval-ollama eval-gemini demo demo-gemini api web web-build docker-up docker-down
 
 install:
 	python3 -m venv .venv
 	$(PY) -m pip install -U pip
 	$(PY) -m pip install -e ".[dev]"
 
+install-web:
+	$(NPM) --prefix frontend install
+
 test:
 	$(PY) -m pytest
+
+lint:
+	$(PY) -m ruff check .
 
 eval:
 	$(PY) -m support_ops.evaluation.runner --provider rulebased
@@ -28,11 +35,12 @@ demo-gemini:
 api:
 	$(PY) -m uvicorn support_ops.api.app:create_app --factory --reload --port 8000
 
-ui:
-	API_BASE_URL=http://localhost:8000 $(PY) -m streamlit run src/support_ops/ui/streamlit_app.py
+# Vite dev server on http://localhost:5173, proxying /api to the service above.
+web:
+	$(NPM) --prefix frontend run dev
 
-ui-embedded:
-	SUPPORT_OPS_MODE=embedded $(PY) -m streamlit run src/support_ops/ui/streamlit_app.py
+web-build:
+	$(NPM) --prefix frontend run build
 
 docker-up:
 	docker compose up --build

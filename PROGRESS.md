@@ -152,15 +152,49 @@ mismatches are also kept: one billing task sent to clarification, one vague
 billing task completed without asking, and both memory-conditioned tasks
 treated as out of scope.
 
+## 2026-12-07 — Milestone 9: React console on Vercel, Streamlit removed
+
+- Replaced the Streamlit console with a React + TypeScript SPA under
+  `frontend/` (Vite, no UI framework). Six tabs: new request, approvals, tasks,
+  memory, job queue, evaluation. It remains a thin HTTP client; all workflow
+  logic stays in FastAPI.
+- Added `CORS_ALLOW_ORIGINS` and CORS middleware, because the SPA and the API
+  are separate origins in development, on Vercel rewrites, and in a split
+  deployment. API-key middleware now exempts `OPTIONS` preflight requests.
+- Added `api/index.py`, the Vercel Python entry point: sets `sys.path`, moves
+  SQLite to `/tmp/support-ops`, disables the in-process queue worker, and strips
+  the `/api` prefix so route paths match a self-hosted deployment.
+- Added `vercel.json` using Vercel's services model: a `vite` service for
+  `frontend/` and a `fastapi` service (`api.index:app`), with `/api/*` rewritten
+  to the backend and everything else to the console.
+- Removed the Streamlit app, embedded mode, `.streamlit/` config, and the
+  `streamlit` dependency; updated `requirements.txt`, `pyproject.toml`,
+  `Makefile`, `docker-compose.yml` (nginx serving the built console), and docs.
+
+**Verified:** `npm run build` (tsc + vite) succeeds; `78 passed, 2 skipped`;
+local API + Vite dev server exercised a ₹500 refund through the approval gate
+(status `waiting_for_approval` → approved → `completed`). Deployed to Vercel at
+<https://support-ops-assistant.vercel.app>; `/api/health` reports
+`gemini:gemini-2.5-flash`, a task created through the deployed function paused
+for approval, and approving it through the deployed API resumed the graph to
+`completed`. The deployed console was loaded in a headless browser and rendered
+the live health badge.
+
+**Limitation:** Vercel functions are ephemeral and only `/tmp` is writable, so
+the hosted demo resets on a cold start. Docker/Render with a persistent volume
+remain the durable path.
+
 ## Known issues and honest limitations
 
 - Optional API-key auth exists (`API_KEY` / `API_KEYS`); no RBAC and approval is single-reviewer.
 - SQLite is single-writer; PostgreSQL is only implemented for checkpoints.
 - Celery, PostgreSQL, and Chroma adapters are implemented but not part of the
   default tested path.
-- Streamlit is a reviewer console, not a production UI.
-- Embedded Streamlit mode uses ephemeral container storage; restarting the host
-  clears tasks, approvals, memory and queue rows.
+- The React console ships without its own authentication; enable `API_KEY`
+  and put it behind an auth proxy before real use.
+- The Vercel deployment stores SQLite in `/tmp` per function instance, so data
+  resets on a cold start. Use Docker/Render with a persistent volume for
+  durability.
 - The local 7B model can misroute; invalid output falls back or fails safely.
 - Gemini free-tier quota can change; no full Gemini evaluation report is claimed
   without the operator's key.
