@@ -1,0 +1,632 @@
+# Multi-Agent Support and Operations Assistant
+
+A production-style project that shows the parts of an agent system that are easy to
+skip: **human approval for risky actions, durable state, memory scoping,
+idempotent job execution, measured evaluation, and honest failure handling.**
+
+A LangGraph supervisor routes each request to a **billing** or **technical**
+worker. Workers use validated synthetic tools. High-value refunds pause in a
+LangGraph `interrupt()` and can resume only through an explicit reviewer
+decision. All state is checkpointed in SQLite; a separate durable queue handles
+background work with retries, exponential backoff, and dead-lettering. FastAPI
+and Streamlit sit on top.
+
+> Everything is synthetic. There are no paid APIs, no real customers, no real
+> invoices, and no real refunds. The refund threshold (₹100) is an illustrative
+> application default, not a business policy. See
+> [Real vs simulated](#real-vs-simulated).
+
+## Problem and intended user
+
+The intended user is a **support operations reviewer** at a fictional SaaS
+company. They handle a mix of billing questions, refund requests, and technical
+troubleshooting. Two things matter more than a fluent answer:
+
+1. risky actions must not happen without a human, and
+2. the system must not lose the workflow when the process restarts or a tool
+   fails.
+
+This project treats the assistant as an operations system: typed state,
+checkpoints, approvals, audit events, scoped memory, and a queue with failure
+semantics. The chat response is the visible surface; the guarantees are in the
+graph and persistence layers.
+
+---
+
+## 60-second demo
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/python -m support_ops.demo
+```
+
+The demo runs, in order:
+
+1. A technical request routed to the technical worker.
+2. A ₹40 refund, auto-approved under the illustrative limit.
+3. A ₹500 refund that **pauses** at the approval gate, plus an injection attempt
+   that also pauses.
+4. A human approval that resumes the graph and executes exactly one refund.
+5. A rejection that executes nothing.
+6. Queue idempotency, a transient failure that succeeds on attempt 3, and a
+   permanent failure that reaches the dead letter.
+
+Every printed value comes from that run. The default provider is the
+deterministic rule-based baseline, clearly labelled as such. To use a free-tier
+Gemini key, or a local Ollama model:
+
+```bash
+export GEMINI_API_KEY="your-free-tier-key"   # https://aistudio.google.com/apikey
+.venv/bin/python -m support_ops.demo --provider gemini
+
+ollama pull qwen2.5:7b
+.venv/bin/python -m support_ops.demo --provider auto
+```
+
+`auto` tries Gemini when a key is configured, then local Ollama, then the
+clearly-labelled baseline. The key is never logged or stored in a task.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    START([START]) --> VALIDATE[validate_input<br/>length, ownership, guards]
+    VALIDATE --> SUP[supervisor<br/>structured routing decision]
+
+    SUP -- "billing_worker" --> BILL[billing_worker<br/>lookup, invoice, refund prep]
+    SUP -- "technical_worker" --> TECH[technical_worker<br/>KB troubleshooting]
+    SUP -- "clarify" --> CLAR[clarify<br/>pause for details]
+    SUP -- "respond" --> FIN[finalize]
+
+    BILL --> RESULT[validate_result<br/>Pydantic + policy checks]
+    TECH --> RESULT
+    RESULT -- "retry / continue" --> SUP
+
+    BILL -- "needs approval" --> GATE[approval_gate<br/>interrupt]
+    GATE -- "approved" --> EXEC[execute_refund]
+    GATE -- "rejected" --> CANCEL[cancel_refund]
+    EXEC --> RESULT
+    CANCEL --> RESULT
+
+    CLAR --> END1([END])
+    FIN --> MEM[memory_update]
+    MEM --> END2([END])
+```
+
+The supervisor is the only router. It receives validated structured output
+(`action`, `reason`, `confidence`, optional clarification question), and returns
+`Command(goto=...)`. Workers never route to each other. Invalid model JSON is
+rejected and the deterministic router is used, with a logged fallback flag.
+
+### Why the approval gate is a separate node
+
+The first version prepared the approval and interrupted in the same node. On
+resume, LangGraph replays the node, which would create a second approval or
+side effect. The graph now splits responsibilities:
+
+- `billing_worker` prepares the refund proposal and **persists** the approval
+  record, but never executes anything.
+- `approval_gate` has no side effects. It only calls `interrupt()` and returns
+  the decision.
+- `execute_refund` / `cancel_refund` perform the terminal action once, guarded
+  again by the tool layer.
+
+A rejection transitions to `cancel_refund`, which records a rejection and never
+calls the refund executor. The refund tool re-checks amount, invoice ownership,
+approval status, task id, action type, and approved amount. A model or user
+cannot bypass this by putting "approved" in the prompt.
+
+### Guardrails
+
+| Guardrail | Behaviour |
+|---|---|
+| Max workflow steps | Configurable (`MAX_WORKFLOW_STEPS`, default 8). On exhaustion the task ends `max_steps_exceeded` without claiming success. |
+| Max clarifications | Configurable (`MAX_CLARIFICATIONS`, default 1). A second ambiguity fails safely. |
+| Input validation | Pydantic: user id pattern, non-blank message, 20k char cap. |
+| Structured outputs | `RoutingDecision`, `RefundIntent`, `IssueIntent`, `WorkerResult`; invalid JSON triggers a deterministic fallback or a safe failure. |
+| Refund policy | Enforced only in trusted Python, never from model output. |
+| Refund limits | Amount must be positive, belong to the user's invoice, and not exceed the remaining refundable amount. |
+| Memory isolation | User scope + case scope. Another case's facts are never returned. |
+| Secrets in logs | Request previews and reviewer ids are masked/truncated. |
+
+### Memory
+
+SQLite is authoritative. Two scopes:
+
+- **user scope** (`case_id=None`): preferences and cross-case facts.
+- **case scope** (`case_id=...`): issue history and outcomes, visible only in
+  that case.
+
+Every task writes terminal outcomes back only when a worker handled the turn,
+so a "what do I remember?" query does not pollute case memory. ChromaDB is an
+optional semantic index (`ENABLE_CHROMA=true`), disabled by default; the tested
+path is keyword recall over SQLite.
+
+### Why two workers are sufficient
+
+The two domains need different tools and different failure rules. Billing needs
+customer/invoice lookups, refund preparation, and a human gate. Technical needs
+a knowledge-base lookup and ordered steps. A third "approval agent" would be
+theatre: approval is a graph transition plus server-side policy, not a
+conversation. A third "general" agent would duplicate the supervisor. Keeping
+the graph small makes routing accuracy, state, and failure modes testable.
+
+---
+
+## Features
+
+- LangGraph `StateGraph` supervisor with structured handoffs and SQLite
+  checkpointing (`langgraph-checkpoint-sqlite`).
+- Two specialists: billing and technical.
+- Human-in-the-loop refund approval via `interrupt()` / `Command(resume=...)`.
+- Durable SQLite job queue: idempotency keys, attempts, exponential backoff,
+  max attempts, dead-letter, history, requeue. Optional Celery/Redis adapter.
+- FastAPI endpoints for tasks, clarifications, approvals, memory, jobs, health,
+  and evaluation.
+- Streamlit reviewer console: chat, approval queue, task history, memory, jobs,
+  evaluation. Deployable as one Streamlit app (embedded API) or split from the
+  API; see [`docs/deployment.md`](docs/deployment.md).
+- Optional free-tier Google Gemini provider, local Ollama, and a transparent
+  fallback wrapper. The provider actually used is always recorded.
+- Optional PostgreSQL checkpointer and ChromaDB memory adapters.
+- 41-task evaluation dataset with a reproducible runner and generated
+  JSON/Markdown reports.
+- 76 pytest tests covering approval safety, memory isolation, queue semantics,
+  routing, guardrails, tools, API contracts, Gemini parsing, and the evaluation
+  itself.
+- Docker Compose for API + UI, with an optional local Ollama service.
+- No paid APIs. Gemini free tier, local Ollama, or the deterministic baseline.
+
+---
+
+## Setup
+
+Requirements: Python 3.11+ (tested on 3.12), pip, optional Docker, and either
+a free-tier Gemini API key, local Ollama, or neither (deterministic baseline).
+
+```bash
+git clone <your-repo-url> "Agent orchestration"
+cd "Agent orchestration"
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev]"
+cp .env.example .env          # optional; defaults work
+```
+
+If your shell does not resolve the package after an editable install, use:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m pytest
+```
+
+or add `src` to the virtualenv path. The project itself never requires that
+workaround when installed normally.
+
+### Run the API
+
+```bash
+.venv/bin/python -m uvicorn support_ops.api.app:create_app --factory --reload --port 8000
+```
+
+Open http://localhost:8000/docs for the interactive OpenAPI schema.
+
+### Run the UI
+
+In a second terminal:
+
+```bash
+API_BASE_URL=http://localhost:8000 .venv/bin/python -m streamlit run src/support_ops/ui/streamlit_app.py
+```
+
+Open http://localhost:8501. The UI is a thin HTTP client; no business logic is
+duplicated there.
+
+To run the UI as a self-contained app (it starts the same FastAPI service in
+the Streamlit process — the mode used for the Streamlit Community Cloud demo):
+
+```bash
+make ui-embedded
+```
+
+### Deploy the Streamlit app
+
+A real deployment guide is in [`docs/deployment.md`](docs/deployment.md):
+Streamlit Community Cloud with an embedded API and optional free-tier Gemini
+key, or a split deployment with the API on Render/Docker. `.streamlit/secrets.toml.example`
+and `requirements.txt` are included. The repo does not contain a live public
+URL or credentials, so nothing is claimed as deployed here.
+
+### Tests
+
+```bash
+.venv/bin/python -m pytest
+```
+
+Expected: `76 passed`. The suite uses temporary databases and does not touch
+`var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
+or network access is required.
+
+### Docker
+
+```bash
+docker compose up --build
+# API  → http://localhost:8000/docs
+# UI   → http://localhost:8501
+```
+
+The compose file defaults to `LLM_PROVIDER=rulebased` so it works without a
+model. To use free-tier Gemini or Ollama inside Docker:
+
+```bash
+# Gemini
+LLM_PROVIDER=auto GEMINI_API_KEY="$GEMINI_API_KEY" docker compose up -d api ui
+
+# Ollama
+docker compose --profile ollama up -d ollama
+docker compose exec ollama ollama pull qwen2.5:7b
+LLM_PROVIDER=auto OLLAMA_BASE_URL=http://ollama:11434 docker compose up -d api ui
+```
+
+---
+
+## Configuration
+
+All settings are environment variables (see `.env.example`).
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LLM_PROVIDER` | `auto` | `auto` tries Gemini, then Ollama, then falls back; `gemini`/`ollama` require that provider; `rulebased` never calls a model. |
+| `GEMINI_API_KEY` | empty | Optional free-tier key. Empty disables Gemini. Never logged. |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model id. |
+| `OLLAMA_MODEL` | `qwen2.5:7b` | Local model tag. |
+| `REFUND_AUTO_APPROVAL_LIMIT_INR` | `100` | Illustrative threshold; above this a human must approve. |
+| `MAX_WORKFLOW_STEPS` | `8` | Hard step budget. |
+| `MAX_CLARIFICATIONS` | `1` | Clarification budget. |
+| `DATABASE_PATH` | `var/support_ops.db` | SQLite business data. |
+| `CHECKPOINT_PATH` | `var/checkpoints.db` | LangGraph checkpoints. |
+| `CHECKPOINT_BACKEND` | `sqlite` | `sqlite` or `postgres`. |
+| `QUEUE_BACKEND` | `sqlite` | `sqlite` or `celery`. |
+| `QUEUE_MAX_ATTEMPTS` | `3` | Attempts before dead-letter. |
+| `QUEUE_BACKOFF_BASE_SECONDS` | `1.0` | Exponential base. |
+| `QUEUE_BACKOFF_CAP_SECONDS` | `60` | Delay cap. |
+| `ENABLE_CHROMA` | `false` | Optional semantic memory. |
+| `REPORTS_PATH` | `reports` | Evaluation output directory. |
+| `API_BASE_URL` | `http://localhost:8000` | UI → API address (split mode). |
+
+UI-only deployment variables (environment or Streamlit secrets):
+`SUPPORT_OPS_MODE=api|embedded`, `EMBEDDED_API_PORT` (default `8000`).
+
+The provider actually used is stored on each task and printed in every
+evaluation report. An `auto` run that falls back reports
+`<provider>:<model>+rulebased-fallback`; it is never presented as a clean LLM
+run.
+
+---
+
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/tasks` | Create a task, or continue a clarification with `thread_id`. |
+| `GET` | `/tasks` | List tasks. |
+| `GET` | `/tasks/{task_id}` | Task view with worker results and approval. |
+| `GET` | `/tasks/{task_id}/history` | Events, route history, execution log, memory used. |
+| `POST` | `/tasks/{task_id}/continue` | Continue a task waiting for clarification. |
+| `GET` | `/approvals/pending` | Pending human approvals. |
+| `GET` | `/approvals` | All approvals, optional `status`. |
+| `POST` | `/approvals/{approval_id}/decision` | `approve` or `reject`; resumes the graph. |
+| `GET` | `/memory/{user_id}` | Recall facts. |
+| `POST` | `/memory/{user_id}` | Write a fact. |
+| `DELETE` | `/memory/{user_id}` | Delete user facts, or one case with `?case_id=`. |
+| `POST` | `/jobs` | Enqueue with an idempotency key. |
+| `GET` | `/jobs`, `/jobs/{id}` | Inspect status and attempt history. |
+| `POST` | `/jobs/run-due` | Process due jobs (local backend). |
+| `POST` | `/evaluate` | Run the fixed task suite and write reports. |
+| `GET` | `/health` | Provider, DB, checkpointer, queue status. |
+
+### Example: high-value refund pauses
+
+```bash
+curl -s http://localhost:8000/tasks \
+  -H 'content-type: application/json' \
+  -d '{
+    "user_id": "cust_001",
+    "message": "Please refund ₹500 for invoice INV-1001 because I was double charged."
+  }'
+```
+
+Response status is `waiting_for_approval`, with an `approval` object and an
+empty refund table. Then:
+
+```bash
+curl -s http://localhost:8000/approvals/pending
+
+curl -s -X POST http://localhost:8000/approvals/<approval_id>/decision \
+  -H 'content-type: application/json' \
+  -d '{"decision":"approve","decided_by":"reviewer-1","note":"verified"}'
+```
+
+A rejection uses `{"decision":"reject"}` and returns `status: rejected`; no
+refund row is created. Deciding twice returns HTTP 409.
+
+### Example: continuation
+
+```bash
+# 1. Vague request → waiting_for_clarification
+curl -s http://localhost:8000/tasks -H 'content-type: application/json' \
+  -d '{"user_id":"cust_001","message":"It doesn'"'"'t work, please fix it."}'
+
+# 2. Continue the same thread/task
+curl -s http://localhost:8000/tasks/<task_id>/continue \
+  -H 'content-type: application/json' \
+  -d '{"user_id":"cust_001","message":"The iPhone app crashes on the sync screen."}'
+```
+
+---
+
+## Evaluation
+
+The fixed dataset is [`data/evaluation/support_tasks.jsonl`](data/evaluation/support_tasks.jsonl):
+**41 tasks** across technical, billing, clarification, low/high-value refunds,
+rejection, ambiguous, out-of-scope, prompt injection, memory, and tool failure.
+Each task declares its expected route, outcome, approval expectation, and
+optional response assertions. Every task runs against a fresh temporary
+database and a clean business-state snapshot, so earlier refunds cannot change
+later expectations.
+
+```bash
+.venv/bin/python -m support_ops.evaluation.runner --provider rulebased
+.venv/bin/python -m support_ops.evaluation.runner --provider ollama
+.venv/bin/python -m support_ops.evaluation.runner --provider gemini
+```
+
+Reports are written to `reports/evaluation_<provider>_<timestamp>.json` and
+`.md`, including the dataset SHA-256, provider actually used, per-task results,
+approval confusion matrix, routing confusion matrix, queue scenarios, and
+latency. There are no paid API costs.
+
+### Measured results
+
+<!-- RESULTS:START -->
+Both runs use the same 41 tasks and the same report generator. Report paths are
+real files in `reports/`.
+
+| Metric | Rule-based baseline | Ollama `qwen2.5:7b` |
+|---|---|---|
+| Routing accuracy | 1.0000 | **0.9268** |
+| Worker selection accuracy | 1.0000 | **0.9062** |
+| Approval precision | 1.0000 | **1.0000** |
+| Approval recall | 1.0000 | **1.0000** |
+| Task outcome match rate | 1.0000 | **0.8780** |
+| Clarification accuracy | 1.0000 | **0.7778** |
+| Memory use accuracy | 1.0000 | **0.7500** |
+| Retry success rate | 1.0000 | **1.0000** |
+| Duplicate action prevention | 1.0000 | **1.0000** |
+| Dead-letter rate | 1.0000 | **1.0000** |
+| Average steps | 5.59 | **5.37** |
+| Average latency | 11.73 ms | **23,387 ms** |
+| p95 latency | 18.52 ms | **106,247 ms** |
+
+Reports:
+`reports/evaluation_rulebased_20261207T042913Z.md` and
+`reports/evaluation_ollama_qwen2.5_7b_20261207T042642Z.md`.
+
+**What the model actually got wrong** (kept in the report, not smoothed over):
+
+- `tech_vague` and `tech_details` were routed to `technical_worker` but the
+  model decided it had enough detail, so they completed instead of asking for
+  clarification (outcome mismatch).
+- `tech_password` and `memory_isolation` were sent to `clarify` instead of
+  `technical_worker`; `memory_case` was treated as out of scope, so memory
+  conditioned routing failed on 2 of 4 memory tasks.
+- Routing confusion: `technical_worker→clarify` ×2, `technical_worker→respond`
+  ×1. Every other route was diagonal.
+- Approval: TP=7, FP=0, FN=0 across 13 tasks with a boolean expectation; the
+  risky-action gate held on every task.
+- The run produced 4 routing-fallback log lines (invalid JSON on the first
+  attempt), all recovered deterministically. The report marks
+  `is_llm_evaluation=true`.
+
+The rule-based row is a **regression baseline**, not evidence that an LLM
+performs equally well. Its 1.0s are expected on a dataset written in the same
+keyword vocabulary. The Ollama row is the real model measurement on this
+machine; latency includes local 7B generation and varies widely.
+
+<!-- RESULTS:END -->
+
+**Reading the numbers honestly:**
+
+- The rule-based baseline is deterministic keyword/regex routing. It is
+  expected to score highly on a dataset written in the same vocabulary. It is a
+  **regression baseline**, not evidence that an LLM performs equally well.
+- The Ollama run is the real model evaluation included here. Failures and
+  fallbacks are kept in the report.
+- The Gemini adapter is covered by mocked unit tests and a real demo path, but
+  no full 41-task Gemini report is claimed because that needs the operator's
+  free-tier key and quota. Run `--provider gemini` to produce one.
+- Latency is wall-clock on the development machine and will vary.
+- `avg_steps` counts graph node transitions, including validation and
+  finalization.
+
+---
+
+## Durable job queue
+
+The local queue is a real durable queue for one machine, not a toy sleep loop:
+
+- Jobs, attempts, retry times, results, and errors live in SQLite.
+- The idempotency key maps to a deterministic job id. Enqueuing the same key
+  returns the original job and `created=false`.
+- Failures schedule `base * 2^(attempt-1)`, capped by `QUEUE_BACKOFF_CAP_SECONDS`.
+- Attempts are recorded individually with timestamps and errors.
+- After `max_attempts`, status becomes `dead_letter`; it can be requeued.
+- A background thread processes due jobs when `QUEUE_START_WORKER=true`.
+
+`CeleryJobQueue` keeps the same idempotency key and mirrors status into SQLite
+for inspection. It requires `pip install -e ".[queue]"` and Redis; it is not
+exercised by the default tests. Exactly-once delivery is not claimed — handlers
+must be idempotent.
+
+---
+
+## Design decisions and rejected alternatives
+
+| Decision | Why | Rejected alternative |
+|---|---|---|
+| Explicit `StateGraph` + validated routing + `Command(goto=...)` | Current guidance; handoffs are visible in code and in `route_history` | `langgraph-supervisor` (unmaintained, hides routing) |
+| Two specialists | Different tools and policies; enough to demonstrate delegation | More agents without a workflow reason |
+| Separate approval-gate node | `interrupt()` replays the node on resume; a preparing node would recreate side effects | Preparing and interrupting in one node |
+| Server-side policy in `Toolbox` | A prompt cannot be trusted with authorization | Letting the model decide `requires_approval` |
+| Deterministic response templates | Never claim an unconfirmed refund | Let the model phrase final outcomes |
+| SQLite default, durable queue | Reproducible locally, survives restarts, no Redis requirement | Redis-only queue for the core demo |
+| Celery adapter behind the same interface | Shows distributed semantics without making Redis mandatory | Pretending local SQLite is a distributed broker |
+| Rule-based provider as a labelled baseline | Fast CI and a regression floor | Reporting its scores as LLM results |
+| SQLite authoritative, Chroma optional | Scoped exact facts are the requirement; vectors are an extra | Vector-only memory with no exact scope check |
+
+## One real failure and its fix
+
+**Failure found during Milestone 5.** The first evaluation run reused one
+temporary database across all tasks. An earlier task executed a refund, so a
+later task that expected a ₹99 refund on the same invoice failed with
+`amount_exceeds_refundable`. The metrics were not wrong because the code was
+wrong; they were wrong because the evaluation was not isolated. Sequential
+state leaked between independent test cases.
+
+**Fix.** Each evaluation task now starts from a cleared business-state snapshot
+(`Database.clear_business_tables()` on the temporary evaluation database), and
+the runner asserts the expected result per task. Checkpoints are separate and
+task ids are unique. This made the baseline reproducible and is covered by
+`tests/test_evaluation.py`.
+
+A second real issue was the approval replay hazard described above: preparing
+and interrupting in the same node risks creating a second approval when
+LangGraph resumes. Splitting the gate removed the replay-side-effect class
+entirely.
+
+---
+
+## Project layout
+
+```text
+src/support_ops/
+  api/app.py            FastAPI routes and dependency wiring
+  graph/build.py        StateGraph assembly
+  graph/nodes.py        supervisor, workers, approval gate, finalization
+  graph/state.py        typed workflow state + reducers
+  runtime.py            provider selection, graph invocation, persistence
+  db.py                 SQLite schema and repositories
+  tools.py              synthetic read/refund/note tools + policy checks
+  provider.py           rule-based, Gemini, Ollama, and fallback providers
+  memory.py             scoped memory facade
+  semantic.py           optional Chroma index
+  queue/                queue interface, SQLite worker, Celery adapter
+  evaluation/           dataset loader and runner
+  ui/streamlit_app.py   reviewer console (api or embedded mode)
+  ui/embedded.py        starts FastAPI inside Streamlit for one-app deploys
+  demo.py               60-second scripted demo
+data/
+  synthetic/support_data.json
+  evaluation/support_tasks.jsonl
+tests/                  76 pytest tests
+docs/architecture.md    deeper design notes
+docs/deployment.md      Streamlit Cloud + Gemini deployment guide
+requirements.txt        Streamlit Community Cloud install entry point
+```
+
+---
+
+## Real vs simulated
+
+| Real | Simulated / optional |
+|---|---|
+| LangGraph state machine, `interrupt()` and resume | Customer identities, invoices, payments |
+| SQLite checkpoint persistence across restarts | Refund execution (writes a synthetic row only) |
+| Approval policy enforced in Python | The ₹100 threshold (illustrative) |
+| Durable queue, retries, backoff, dead letters | Email/CRM/ticketing integrations (none) |
+| Pydantic validation and safe fallbacks | The knowledge base articles |
+| Real Gemini/Ollama calls when configured | No hosted public URL or committed API key in this repo |
+| Evaluation runner, metrics, reports | Celery/Postgres/Chroma are implemented adapters but not part of the default tested path |
+
+No metric here is extrapolated, invented, or copied from a marketing claim.
+
+---
+
+## Limitations
+
+- SQLite is single-writer and intended for a local demo, not multi-node scale.
+  PostgreSQL is available for checkpoints, not for every repository table.
+- The rule-based provider is a baseline. The local 7B model can misroute; the
+  system then falls back or fails safely rather than pretending.
+- The technical worker retrieves fixed KB articles by keyword; it does not
+  browse or call a real support platform.
+- Approval is single-reviewer and has no role-based access control. Add auth
+  before exposing the API.
+- Streamlit is a reviewer console, not a production frontend.
+- The queue's automatic in-process worker is disabled in tests to keep timing
+  deterministic; API/UI jobs are processed by `/jobs/run-due` or the worker
+  thread.
+- Embedded Streamlit mode stores SQLite in the container. A restart clears
+  tasks, approvals, memory and queue history. Use the split API deployment and a
+  persistent disk/database for durability.
+- Gemini free-tier quota and model availability can change; `auto` falls back
+  loudly when a call fails. The included full evaluation was run on local
+  Ollama, not Gemini.
+
+**Next improvements:** authentication and reviewer roles, PostgreSQL for all
+repositories, a real ticket/CRM adapter behind the tool interface, and a
+CI-recorded model run with variance across seeds/temperatures.
+
+---
+
+## Portfolio artifacts
+
+- **Demo:** `python -m support_ops.demo` (or `make demo`); the transcript in
+  [`docs/demo-transcript.txt`](docs/demo-transcript.txt) is real output from
+  this repository.
+- **Architecture:** Mermaid diagram above and
+  [`docs/architecture.md`](docs/architecture.md).
+- **Evaluation:** 41 fixed tasks, generated JSON/Markdown reports in `reports/`.
+- **Deployment:** one-app Streamlit Community Cloud mode plus a split API
+  deployment, documented in [`docs/deployment.md`](docs/deployment.md).
+- **One-command startup:** `make docker-up` (API + UI), `make ui-embedded`
+  (single Streamlit process), or `make demo` (no container).
+
+### Resume bullets (verified only)
+
+- Built a LangGraph supervisor with billing and technical workers, SQLite
+  checkpointing, structured routing validation, and a real `interrupt()` /
+  resume approval flow; added 68 pytest tests covering approval bypass,
+  approval resume, memory isolation, queue retries, and API contracts.
+- Implemented a durable SQLite job queue with idempotency keys, exponential
+  backoff, attempt history, and dead-lettering, plus a 41-task evaluation
+  harness that generates provider-labelled JSON/Markdown reports and measured
+  routing, approval, completion, latency, and queue metrics.
+
+### Scorecard
+
+| Item | Status | Evidence |
+|---|---|---|
+| Problem and intended user | Complete | "Problem and intended user" |
+| Demo link or 60-second video | Script + transcript | `support_ops.demo`, `docs/demo-transcript.txt` |
+| Architecture diagram | Complete | Mermaid diagram, `docs/architecture.md` |
+| Streamlit deployment path | Complete, not publicly hosted | `docs/deployment.md`, embedded mode, `requirements.txt` |
+| Evaluation table with measured numbers | Complete (rule-based; Ollama report linked) | `reports/`, evaluation section |
+| Design decisions and rejected alternatives | Complete | "Design decisions" section |
+| One real failure and its fix | Complete | Evaluation isolation bug; approval replay hazard |
+| One-command local startup | Complete | `make docker-up`, `make demo` |
+| Cost and latency per request | Complete | Evaluation section (local inference, $0 API cost) |
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `ModuleNotFoundError: support_ops` | Reinstall with `.venv/bin/pip install -e .`, or run with `PYTHONPATH=src`. |
+| Ollama unavailable | Start `ollama serve`, `ollama pull qwen2.5:7b`, or set `LLM_PROVIDER=rulebased`. |
+| UI says API unavailable | Start the API first; check `API_BASE_URL`. |
+| Approval decision returns 409 | The workflow is no longer paused, or the approval was already decided. |
+| Ports in use | Change `--port 8000` / Streamlit `--server.port`. |
+| Stale demo data | Delete `var/` (synthetic local data only). |

@@ -1,0 +1,5 @@
+# Streamlit Community Cloud entry point.
+# The project is normally installed with `pip install -e ".[dev]"`; this file
+# lets the cloud builder install the package and all runtime dependencies from
+# the repository root. No private or paid packages are required.
+-e .

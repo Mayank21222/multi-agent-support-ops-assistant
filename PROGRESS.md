@@ -1,0 +1,170 @@
+# Progress log
+
+Build journal for the portfolio project. Dates are local development dates.
+This file records what was verified, not just what was written.
+
+## 2026-12-07 — Milestones 1–2: foundations, data, persistence
+
+- Inspected the empty repository and the specification in `Initial_prompt.md`.
+- Created a Python 3.12 virtualenv with `uv`.
+- Checked current LangGraph guidance: `langgraph-supervisor` is unmaintained,
+  so the supervisor is an explicit `StateGraph` with validated structured
+  routing and `Command(goto=...)`.
+- Added `pyproject.toml`, `.env.example`, and the package skeleton.
+- Implemented settings, Pydantic schemas, logging, and SQLite repositories:
+  tasks, events, scoped memory, approvals, refunds, case notes, jobs and job
+  attempts.
+- Created `data/synthetic/support_data.json` with synthetic customers,
+  invoices, support cases, and a small knowledge base.
+
+**Verified:** database smoke tests for tasks, memory, approvals, refunds, and
+idempotent job enqueue.
+
+**Issue found:** the editable install's `.pth` file inherited macOS hidden
+flags, so `import support_ops` failed despite a correct editable install.
+Fixed with `chflags nohidden` on the `.pth` files and documented the
+`PYTHONPATH=src` fallback. This was an environment issue, not package code.
+
+## 2026-12-07 — Milestone 3: tools, providers, graph
+
+- Implemented validated synthetic tools: customer lookup, billing summary,
+  case lookup, troubleshooting retrieval, refund preparation/execution, and
+  case notes.
+- Implemented a deterministic rule-based provider and a local Ollama adapter
+  with JSON-schema structured output, plus a transparent fallback wrapper.
+- Implemented the LangGraph supervisor, billing and technical workers,
+  validation, clarification, finalization, and memory update.
+- Split approval into prepare → side-effect-free `interrupt()` gate →
+  execute/cancel, after identifying a replay-side-effect risk.
+- Added server-side refund policy checks and deterministic refund ids.
+
+**Verified:** end-to-end smoke tests for technical, billing, low-value refund,
+high-value pause, approve, reject, injection, clarification, max steps, and
+queue retries. Restarting the process preserved a pending approval and resumed
+it successfully.
+
+**Design correction:** the final response composer originally printed rejected
+actions as if they might have happened. It now prints only confirmed executed
+actions and an explicit "no action executed" for rejections.
+
+## 2026-12-07 — Milestone 4: queue and runtime
+
+- Added the queue interface, SQLite implementation, local worker, retry
+  scheduling, dead-letter handling, demo handlers, and a Celery adapter.
+- Added `Runtime` as the single composition root: provider selection, database,
+  memory, toolbox, checkpointer, graph, worker lifecycle, persistence, approval
+  decisions, memory APIs, and health.
+- Added `graph/build.py` with static edges only where no node-returned
+  `Command` is involved.
+
+**Verified:** duplicate idempotency keys do not create or run a second job;
+flaky jobs succeed on attempt 3; permanent failures reach `dead_letter`;
+rejected refunds never create rows; memory is case-scoped.
+
+## 2026-12-07 — Milestone 5: evaluation suite
+
+- Added a 41-task JSONL dataset across 12 categories, including prompt
+  injection, ambiguous requests, rejected approvals, memory isolation, and
+  tool failures.
+- Added a reproducible runner with per-task isolation, metrics, approval and
+  routing confusion matrices, queue scenarios, latency, dataset SHA-256, and
+  provider labelling.
+- Found and fixed an unbound-variable bug in the memory/respond path that only
+  appeared on out-of-scope tasks.
+- Found and fixed a real isolation flaw: refunds from earlier evaluation tasks
+  affected later "refundable amount" expectations. Added
+  `Database.clear_business_tables()` for the temporary evaluation DB.
+- Found and fixed Ollama confidence values returned as percentages (`95`),
+  which previously caused schema validation failures.
+
+**Verified:** full rule-based run, 41/41 tasks, all metrics 1.0. This is a
+deterministic baseline written against the same vocabulary, not an LLM result.
+
+## 2026-12-07 — Milestone 6: API, UI, tests
+
+- Added FastAPI routes for tasks, continuation, approvals, memory, jobs,
+  evaluation, and health, with domain-error mapping (404/409/500).
+- Added a Streamlit reviewer console as a thin HTTP client.
+- Added 68 tests at this milestone:
+  - 9 approval safety tests,
+  - 7 memory tests,
+  - 8 queue tests,
+  - 16 graph/guardrail tests,
+  - 10 API tests,
+  - 12 tool tests,
+  - 6 evaluation tests.
+- Wrote the README and architecture notes.
+
+**Verified:** `68 passed` with `pytest -q`. API smoke test covered create task,
+approval pause, approval resume, memory write/read, job idempotency and job
+execution.
+
+## 2026-12-07 — Milestone 7: Docker, demo, documentation
+
+- Added Dockerfile, Compose (API + UI, optional Ollama profile), Makefile,
+  `.gitignore`, `.dockerignore`.
+- Added the 60-second demo with real runtime output for six scenarios.
+- Added architecture docs and this progress log.
+
+**Verified:** demo runs end-to-end with the rule-based provider and prints real
+refund counts, approval states, and queue attempts. Docker image built
+successfully; the container returned `{"status":"ok",...}` from `/health`.
+Streamlit started headless and returned HTTP 200 against a live API.
+
+## 2026-12-07 — Milestone 8: Gemini provider and Streamlit deployment
+
+- Refactored the JSON prompting/validation into `StructuredPromptMixin` shared
+  by Ollama and the new Gemini adapter. Gemini uses the free-tier Generative
+  Language API, `responseMimeType=application/json`, and a converted response
+  schema. Keys are never logged or returned by `describe`.
+- Added `gemini` to settings, demo/evaluation CLI choices, the API evaluation
+  request, and the UI. `auto` now tries a configured Gemini key, then Ollama,
+  then the deterministic baseline. A failed Gemini call in `auto` is labelled
+  with `+rulebased-fallback`.
+- Added embedded Streamlit mode (`SUPPORT_OPS_MODE=embedded`): the Streamlit
+  process starts the real FastAPI service on localhost, so the app can be
+  deployed as one Streamlit Community Cloud app without duplicating logic.
+- Added `requirements.txt`, `.streamlit/config.toml`,
+  `.streamlit/secrets.toml.example`, `render.yaml`, and
+  `docs/deployment.md` (Streamlit Cloud + free Gemini key, split API, Docker).
+- Added 8 mocked Gemini tests: schema conversion, structured routing, refund
+  normalization, rate-limit error mapping, fallback on invalid JSON, missing
+  key, key redaction in health errors, and provider selection.
+
+**Verified:** `76 passed`. The embedded Streamlit app was exercised with
+`streamlit.testing.v1.AppTest`: no exceptions, API healthy, sidebar reported
+`Mode: embedded` and the correct provider. Docker image and container health
+were re-checked after the provider changes.
+
+## Evaluation runs
+
+| Date | Provider | Tasks | Result |
+|---|---|---|---|
+| 2026-12-07 | `rulebased` | 41 | 41/41 expected outcomes; all listed metrics 1.0; avg 5.59 steps; 11.73 ms/task; p95 18.52 ms. Report: `reports/evaluation_rulebased_20261207T042913Z.*`. |
+| 2026-12-07 | `ollama:qwen2.5:7b` | 41 | Routing 0.9268; worker selection 0.9062; approval precision/recall 1.0; completion 0.8780; clarification 0.7778; memory 0.7500; avg 5.37 steps; 23.4 s/task; p95 106.2 s. Report: `reports/evaluation_ollama_qwen2.5_7b_20261207T042642Z.*`. |
+| — | `gemini:*` | — | Not run in this session: needs the operator's free-tier key/quota. Adapter is unit-tested with a mock transport. Run `--provider gemini` to produce a real report. |
+
+The rule-based result is a regression baseline and is labelled
+`is_llm_evaluation=false` in the report. The Ollama report keeps its real
+mismatches (two clarification outcomes, two memory-conditioned routes, one
+out-of-scope classification); they are not edited out.
+
+## Known issues and honest limitations
+
+- No authentication/RBAC on the API.
+- SQLite is single-writer; PostgreSQL is only implemented for checkpoints.
+- Celery, PostgreSQL, and Chroma adapters are implemented but not part of the
+  default tested path.
+- Streamlit is a reviewer console, not a production UI.
+- Embedded Streamlit mode uses ephemeral container storage; restarting the host
+  clears tasks, approvals, memory and queue rows.
+- The local 7B model can misroute; invalid output falls back or fails safely.
+- Gemini free-tier quota can change; no full Gemini evaluation report is claimed
+  without the operator's key.
+- The refund threshold and all customer/invoice data are synthetic.
+
+## Next
+
+- Add authentication and reviewer roles.
+- Pin and CI-test a model run with recorded variance.
+- Add a real ticket/CRM adapter behind the tool interface.

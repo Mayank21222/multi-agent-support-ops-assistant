@@ -1,0 +1,27 @@
+# Optional split deployment: API on Render, Streamlit console on Community Cloud.
+# Render free instances have ephemeral local storage, so SQLite data and pending
+# approvals do not survive a redeploy/restart. Use a paid disk or PostgreSQL for
+# durable operation. Set GEMINI_API_KEY in the Render dashboard (sync: false).
+services:
+  - type: web
+    name: support-ops-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: LLM_PROVIDER
+        value: auto
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DATABASE_PATH
+        value: var/support_ops.db
+      - key: CHECKPOINT_PATH
+        value: var/checkpoints.db
+      - key: QUEUE_BACKEND
+        value: sqlite
+      - key: QUEUE_START_WORKER
+        value: "true"
+      - key: LOG_JSON
+        value: "true"
