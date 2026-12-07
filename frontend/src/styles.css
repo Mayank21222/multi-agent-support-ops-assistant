@@ -83,6 +83,7 @@ body,
 body {
   margin: 0;
   font-family: var(--font);
+  overflow-wrap: break-word;
   font-size: 14.5px;
   line-height: 1.55;
   color: var(--ink);
@@ -530,6 +531,8 @@ hr {
 
 .kpi-value {
   grid-area: value;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 1.55rem;
   font-weight: 660;
   letter-spacing: -0.03em;
@@ -713,6 +716,7 @@ textarea:focus {
 }
 
 .select-value {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -774,6 +778,7 @@ textarea:focus {
   color: var(--ink-2);
   cursor: pointer;
   white-space: nowrap;
+  overflow: hidden;
   transition: background-color 0.1s var(--ease), color 0.1s var(--ease);
 }
 
@@ -1131,6 +1136,8 @@ textarea:focus {
 }
 
 .metric-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 0.92rem;
   font-weight: 600;
   line-height: 1.35;
@@ -1326,6 +1333,7 @@ details[open] > summary::before {
   border-bottom: 1px solid #f1f3f8;
   vertical-align: top;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .table tbody tr:last-child td {
@@ -1336,9 +1344,13 @@ details[open] > summary::before {
   background: #fafbff;
 }
 
-.table td:last-child,
 .table th:last-child {
   white-space: nowrap;
+}
+
+.table td:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* ==========================================================================
@@ -1388,6 +1400,9 @@ details[open] > summary::before {
 }
 
 .task-meta {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -1511,7 +1526,8 @@ details[open] > summary::before {
   margin: 6px 0 0;
   font-size: 0.78rem;
   overflow-x: auto;
-  white-space: pre;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .command .copy {
@@ -2065,6 +2081,7 @@ details > *:not(summary) {
 
 .task-request {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Scrollbars ------------------------------------------------------------- */
