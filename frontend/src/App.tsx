@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import type { Health, TaskRecord, TaskView } from "./types";
 import Approvals from "./components/Approvals";
+import Guide from "./components/Guide";
 import Evaluation from "./components/Evaluation";
 import Jobs from "./components/Jobs";
 import Memory from "./components/Memory";
@@ -12,9 +13,13 @@ import { Spinner, relativeTime } from "./components/ui";
 import { IconAlert, IconBolt, IconMoon, IconRefresh, IconServer, IconShield, IconSun } from "./icons";
 import { ToastProvider } from "./hooks/useToast";
 
-export type Tab = "request" | "approvals" | "tasks" | "memory" | "jobs" | "evaluation";
+export type Tab = "guide" | "request" | "approvals" | "tasks" | "memory" | "jobs" | "evaluation";
 
 const SECTIONS: Record<Tab, { title: string; description: string }> = {
+  guide: {
+    title: "Guide",
+    description: "A plain-language tour: what this assistant does, what data is loaded, and how to try it.",
+  },
   request: {
     title: "New request",
     description: "Send a customer message through the supervisor and watch the routing decision.",
@@ -248,6 +253,7 @@ function Console() {
             role="tabpanel"
             aria-labelledby={`nav-${tab}`}
           >
+            {tab === "guide" && <Guide />}
             {tab === "request" && (
               <NewRequest
                 userId={userId}

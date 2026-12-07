@@ -925,16 +925,20 @@ textarea:focus {
   cursor: pointer;
   white-space: nowrap;
   box-shadow: var(--shadow-xs);
-  transition: background 0.14s, border-color 0.14s, transform 0.06s, box-shadow 0.14s;
+  transition: background 0.18s var(--ease), border-color 0.18s var(--ease), color 0.18s var(--ease), transform 0.12s var(--ease), box-shadow 0.18s var(--ease);
 }
 
 .btn:hover:not(:disabled) {
   background: var(--surface-2);
   border-color: var(--line-strong);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
 }
 
 .btn:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: translateY(0);
+  box-shadow: var(--shadow-xs);
+  transition-duration: 0.06s;
 }
 
 .btn:disabled {
@@ -953,6 +957,7 @@ textarea:focus {
 .btn-primary:hover:not(:disabled) {
   background: var(--brand-deep);
   border-color: var(--brand-deep);
+  box-shadow: 0 4px 12px rgba(74, 92, 240, 0.35);
 }
 
 .btn-ghost {
@@ -1489,12 +1494,19 @@ details[open] > summary::before {
   cursor: pointer;
   display: grid;
   gap: 2px;
-  transition: border-color 0.14s, background 0.14s;
+  transition: border-color 0.18s var(--ease), background 0.18s var(--ease), transform 0.12s var(--ease), box-shadow 0.18s var(--ease);
+  box-shadow: var(--shadow-xs);
 }
 
 .example:hover {
   border-color: var(--brand);
   background: var(--brand-soft);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.example:active {
+  transform: translateY(0);
 }
 
 .example-label {
@@ -1616,7 +1628,13 @@ details[open] > summary::before {
 
 .copy:hover {
   color: var(--ink);
-  border-color: var(--line-strong);
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  transform: translateY(-1px);
+}
+
+.copy:active {
+  transform: translateY(0);
 }
 
 .toaster {
@@ -2212,4 +2230,64 @@ code {
   font-size: 0.72rem;
   color: var(--muted-2);
   font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   Guide
+   ========================================================================== */
+.guide {
+  display: grid;
+  gap: 16px;
+}
+
+.guide-scenarios,
+.guide-tips {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.guide-scenarios li,
+.guide-tips li {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.guide-scenarios li strong {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.guide-shows {
+  margin: 6px 0 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.guide-tips li {
+  padding-left: 28px;
+  position: relative;
+}
+
+.guide-tips li::before {
+  content: "•";
+  position: absolute;
+  left: 12px;
+  top: 9px;
+  color: var(--brand);
+  font-weight: 700;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 8px 0;
+}
+
+.table-wrap .table {
+  min-width: 420px;
 }

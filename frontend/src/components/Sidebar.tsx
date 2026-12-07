@@ -1,10 +1,11 @@
 import type { ComponentType, KeyboardEvent } from "react";
 import { API_BASE } from "../api";
 import type { Health } from "../types";
-import { IconBrain, IconChart, IconChat, IconLayers, IconQueue, IconShield } from "../icons";
+import { IconBook, IconBrain, IconChart, IconChat, IconLayers, IconQueue, IconShield } from "../icons";
 import type { Tab } from "../App";
 
 const NAV: { id: Tab; label: string; icon: ComponentType<{ size?: number }> }[] = [
+  { id: "guide", label: "Guide", icon: IconBook },
   { id: "request", label: "New request", icon: IconChat },
   { id: "approvals", label: "Approvals", icon: IconShield },
   { id: "tasks", label: "Tasks", icon: IconLayers },
@@ -76,6 +77,7 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
               aria-controls={`panel-${item.id}`}
               tabIndex={active ? 0 : -1}
               className={`nav-item ${active ? "nav-item-active" : ""}`}
+              title={item.label}
               onClick={() => onSelect(item.id)}
               onKeyDown={(event) => onKeyDown(event, index)}
             >
@@ -102,7 +104,16 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
               <div>
                 <dt>Provider</dt>
                 <dd>
-                  {health.provider}
+                  {health.provider
+                    .split("+")
+                    .map((part) =>
+                      part === "rulebased"
+                        ? "Rule-based"
+                        : part === "rulebased-fallback"
+                          ? "rule-based fallback"
+                          : part.charAt(0).toUpperCase() + part.slice(1),
+                    )
+                    .join(" + ")}
                   {!health.provider_healthy && <span className="pill pill-failed">unhealthy</span>}
                 </dd>
               </div>
