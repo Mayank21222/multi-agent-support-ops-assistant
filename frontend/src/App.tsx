@@ -124,7 +124,7 @@ function Console() {
   const bundledProvider = health?.provider ?? "";
   const providerName = bundledProvider.replace(/\+(rulebased-fallback)$/, "");
   const [providerKind, ...providerRest] = providerName.split(":");
-  const providerModel = providerRest.join(":");
+  const providerModel = providerRest.join(":").replace(/\+rulebased-fallback$/, "");
   const providerDegraded = bundledProvider.endsWith("+rulebased-fallback");
   const completed = recentTasks.filter((item) => item.status === "completed").length;
   const waiting = recentTasks.filter(
