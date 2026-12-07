@@ -114,6 +114,7 @@ class Settings(BaseSettings):
     def ensure_directories(self) -> None:
         for path in (self.database_file, self.checkpoint_file):
             path.parent.mkdir(parents=True, exist_ok=True)
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
         if self.enable_chroma:
             self.chroma_dir.mkdir(parents=True, exist_ok=True)
 
