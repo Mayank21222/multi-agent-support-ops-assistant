@@ -210,7 +210,13 @@ function Console() {
             </div>
           </div>
 
-          <section className="panel" id={`panel-${tab}`} role="tabpanel" aria-labelledby={`nav-${tab}`}>
+          <section
+            key={tab}
+            className="panel panel-enter"
+            id={`panel-${tab}`}
+            role="tabpanel"
+            aria-labelledby={`nav-${tab}`}
+          >
             {tab === "request" && (
               <NewRequest
                 userId={userId}

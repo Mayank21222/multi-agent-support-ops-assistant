@@ -18,6 +18,23 @@ function Json({ value }: { value: unknown }) {
   return <pre className="json">{JSON.stringify(value, null, 2)}</pre>;
 }
 
+function pretty(value: string | null | undefined): string {
+  if (!value) return "—";
+  const words = value.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** Execution-log entries carry free-form `data`; summarise the scalar keys. */
+function summarize(data: unknown): string {
+  if (!data || typeof data !== "object") return "";
+  const parts = Object.entries(data as Record<string, unknown>)
+    .filter(([, value]) => ["string", "number", "boolean"].includes(typeof value))
+    .map(([key, value]) => `${key}: ${String(value)}`);
+  if (parts.length === 0) return "";
+  const text = parts.join(" · ");
+  return text.length > 170 ? `${text.slice(0, 167)}…` : text;
+}
+
 export default function TaskCard({ task, onUpdate }: {
   task: TaskView;
   onUpdate?: (task: TaskView) => void;
@@ -110,9 +127,9 @@ export default function TaskCard({ task, onUpdate }: {
       </div>
 
       <div className="metrics">
-        <Metric label="Status" value={task.status.replace(/_/g, " ")} />
-        <Metric label="Route" value={task.route ?? "—"} />
-        <Metric label="Worker" value={task.worker ?? "—"} />
+        <Metric label="Status" value={pretty(task.status)} />
+        <Metric label="Route" value={pretty(task.route)} />
+        <Metric label="Worker" value={pretty(task.worker)} />
         <Metric label="Steps" value={`${task.step_count} / ${task.max_steps}`} />
       </div>
 
@@ -142,6 +159,7 @@ export default function TaskCard({ task, onUpdate }: {
               className="btn btn-primary"
               onClick={() => void continueTask()}
               disabled={continuing || !answer.trim()}
+              aria-busy={continuing}
             >
               {continuing ? <Spinner label="Resuming…" /> : "Continue"}
             </button>
@@ -170,6 +188,7 @@ export default function TaskCard({ task, onUpdate }: {
                   className="btn btn-approve"
                   onClick={() => void decide("approve")}
                   disabled={busy !== null}
+                  aria-busy={busy === "approve"}
                 >
                   {busy === "approve" ? <Spinner label="Executing…" /> : `Confirm ${money(approval.amount_inr)} refund`}
                 </button>
@@ -182,7 +201,12 @@ export default function TaskCard({ task, onUpdate }: {
                 <button className="btn btn-approve" onClick={() => setConfirming(true)} disabled={busy !== null}>
                   Approve…
                 </button>
-                <button className="btn btn-reject" onClick={() => void decide("reject")} disabled={busy !== null}>
+                <button
+                  className="btn btn-reject"
+                  onClick={() => void decide("reject")}
+                  disabled={busy !== null}
+                  aria-busy={busy === "reject"}
+                >
                   {busy === "reject" ? <Spinner label="Rejecting…" /> : "Reject"}
                 </button>
               </>
@@ -208,16 +232,34 @@ export default function TaskCard({ task, onUpdate }: {
         <details open={task.execution_log.length <= 6}>
           <summary>Execution log ({task.execution_log.length} steps)</summary>
           <ol className="timeline">
-            {task.execution_log.map((entry, index) => (
-              <li key={index}>
-                <span className="timeline-step">{String(entry.step ?? index + 1)}</span>
-                <div>
-                  <span className="timeline-actor">{String(entry.actor ?? "system")}</span>
-                  <span className="timeline-action">{String(entry.action ?? "")}</span>
-                  {entry.detail ? <span className="timeline-detail">{String(entry.detail)}</span> : null}
-                </div>
-              </li>
-            ))}
+            {task.execution_log.map((entry, index) => {
+              const node = String(entry.node ?? entry.actor ?? "system");
+              const event = String(entry.event ?? entry.action ?? "").replace(/_/g, " ");
+              const detail = summarize(entry.data) || (entry.detail ? String(entry.detail) : "");
+              const when = typeof entry.ts === "string" ? new Date(entry.ts) : null;
+              return (
+                <li key={index}>
+                  <span
+                    className="timeline-step"
+                    title={entry.step !== undefined ? `workflow step ${entry.step}` : undefined}
+                  >
+                    {index + 1}
+                  </span>
+                  <div>
+                    <div className="timeline-line">
+                      <span className="timeline-actor">{node}</span>
+                      {event && <span className="timeline-event">{event}</span>}
+                      {when && !Number.isNaN(when.getTime()) && (
+                        <time className="timeline-ts" dateTime={entry.ts}>
+                          {when.toLocaleTimeString()}
+                        </time>
+                      )}
+                    </div>
+                    {detail && <span className="timeline-detail">{detail}</span>}
+                  </div>
+                </li>
+              );
+            })}
           </ol>
         </details>
       )}

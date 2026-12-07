@@ -7,6 +7,7 @@ import {
   Card,
   Empty,
   ErrorBanner,
+  ListSkeleton,
   Spinner,
   StatusPill,
   relativeTime,
@@ -115,6 +116,7 @@ export default function Tasks({ onOpenTask }: { onOpenTask?: (task: TaskView) =>
       </div>
 
       <ErrorBanner message={error} />
+      {loading && tasks.length === 0 && <ListSkeleton rows={4} />}
       {tasks.length === 0 && !loading && (
         <Empty>No tasks yet. Send a request from the first tab.</Empty>
       )}
@@ -131,7 +133,9 @@ export default function Tasks({ onOpenTask }: { onOpenTask?: (task: TaskView) =>
               aria-expanded={openId === task.task_id}
             >
               <StatusPill status={task.status} />
-              <span className="task-request">{task.request}</span>
+              <span className="task-request" title={task.request}>
+                {task.request}
+              </span>
               <span className="muted small task-meta">
                 {task.user_id} · {task.provider} ·{" "}
                 <time dateTime={task.created_at} title={timestamp(task.created_at)}>

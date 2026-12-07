@@ -8,6 +8,7 @@ import {
   ErrorBanner,
   Labeled,
   Spinner,
+  TableSkeleton,
   relativeTime,
 } from "./ui";
 
@@ -114,7 +115,9 @@ export default function Memory({ userId, onUserChange }: {
 
       <ErrorBanner message={error} />
 
-      {facts.length === 0 ? (
+      {loading && facts.length === 0 ? (
+        <TableSkeleton rows={3} columns={5} />
+      ) : facts.length === 0 ? (
         <Empty>
           No memory for this user. Facts are written automatically by the memory worker when a
           request says something durable, or manually below.

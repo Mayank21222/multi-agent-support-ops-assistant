@@ -61,7 +61,11 @@ export interface TaskRecord {
 }
 
 export interface LogEntry {
+  ts?: string;
   step?: string | number;
+  node?: string;
+  event?: string;
+  data?: Record<string, unknown>;
   actor?: string;
   action?: string;
   detail?: string;

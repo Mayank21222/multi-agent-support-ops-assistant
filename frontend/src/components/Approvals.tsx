@@ -8,6 +8,7 @@ import {
   Empty,
   ErrorBanner,
   Notice,
+  ListSkeleton,
   Spinner,
   StatusPill,
   money,
@@ -89,6 +90,7 @@ export default function Approvals({ onDecided }: { onDecided?: () => void }) {
       <ErrorBanner message={error} />
       {flash && <Notice tone="success">{flash}</Notice>}
 
+      {loading && pending.length === 0 && <ListSkeleton rows={2} />}
       {pending.length === 0 && !loading && (
         <Empty>
           Nothing is waiting for a decision. Send a high-value refund request from the first tab to
@@ -136,6 +138,7 @@ export default function Approvals({ onDecided }: { onDecided?: () => void }) {
                   <button
                     className="btn btn-approve"
                     disabled={busy === approval.approval_id}
+                    aria-busy={busy === approval.approval_id}
                     onClick={() => void decide(approval, "approve")}
                   >
                     {busy === approval.approval_id ? (
@@ -160,6 +163,7 @@ export default function Approvals({ onDecided }: { onDecided?: () => void }) {
                   <button
                     className="btn btn-reject"
                     disabled={busy === approval.approval_id}
+                    aria-busy={busy === approval.approval_id}
                     onClick={() => void decide(approval, "reject")}
                   >
                     {busy === approval.approval_id ? <Spinner /> : "Reject"}

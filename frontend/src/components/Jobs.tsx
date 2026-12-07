@@ -8,6 +8,7 @@ import {
   ErrorBanner,
   Spinner,
   StatusPill,
+  TableSkeleton,
   relativeTime,
   timestamp,
 } from "./ui";
@@ -131,7 +132,9 @@ export default function Jobs() {
         </div>
       )}
 
-      {jobs.length === 0 && !loading ? (
+      {loading && jobs.length === 0 ? (
+        <TableSkeleton rows={3} columns={5} />
+      ) : jobs.length === 0 && !loading ? (
         <Empty>
           No jobs yet. “Enqueue demo jobs” adds one that succeeds, one that retries, and one that
           dead-letters.

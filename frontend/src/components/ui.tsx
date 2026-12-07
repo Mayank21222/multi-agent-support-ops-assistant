@@ -71,6 +71,40 @@ export function Metric({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+export function Skeleton({ width = "100%", height = 12 }: { width?: string; height?: number }) {
+  return <span className="skeleton" style={{ width, height }} aria-hidden />;
+}
+
+/** Placeholder rows that keep the layout stable while a list loads. */
+export function ListSkeleton({ rows = 4 }: { rows?: number }) {
+  return (
+    <div className="skeleton-list" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: rows }).map((_, index) => (
+        <div className="skeleton-row" key={index}>
+          <Skeleton width="86px" height={20} />
+          <Skeleton width={`${62 - index * 6}%`} height={14} />
+          <Skeleton width="110px" height={12} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Placeholder for a table body while the first request is in flight. */
+export function TableSkeleton({ rows = 4, columns = 5 }: { rows?: number; columns?: number }) {
+  return (
+    <div className="skeleton-table" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: rows }).map((_, rowIndex) => (
+        <div className="skeleton-trow" key={rowIndex}>
+          {Array.from({ length: columns }).map((__, columnIndex) => (
+            <Skeleton key={columnIndex} width={columnIndex === 0 ? "90px" : "100%"} height={13} />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function Spinner({ label }: { label?: string }) {
   return (
     <span className="spinner-wrap" role="status">

@@ -82,7 +82,12 @@ export default function NewRequest({ userId, caseId, task, onTask, onUserChange,
             />
           </Labeled>
           <div className="form-actions">
-            <button className="btn btn-primary" onClick={() => void submit()} disabled={!canSubmit}>
+            <button
+              className="btn btn-primary"
+              onClick={() => void submit()}
+              disabled={!canSubmit}
+              aria-busy={busy}
+            >
               {busy ? <Spinner label="Routing…" /> : "Send to supervisor"}
             </button>
             <button

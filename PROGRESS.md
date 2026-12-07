@@ -240,6 +240,39 @@ headless Chrome at 1500px and 500px; fixed a real horizontal-overflow bug found
 at narrow widths (`min-width: 0` on grid children plus icon-only nav). Deployed
 to Vercel; the production console renders the new layout against the live API.
 
+## 2026-12-07 — Milestone 12: interaction polish and two layout bugs
+
+Drove the real console through Chrome DevTools Protocol instead of only taking
+screenshots, which surfaced defects a screenshot could hide:
+
+- **The approval notice collapsed into columns.** `.banner` was a flex
+  container, so every text node became a flex item and the sentence, ids, note
+  field and buttons were laid out side by side. It is now a block; buttons keep
+  their row and the copy wraps like prose.
+- **The execution log showed nothing but "system".** The timeline rendered
+  `actor`/`action`/`detail`, but log entries actually carry
+  `ts`/`step`/`node`/`event`/`data`. The timeline now shows the node, the event
+  as a pill, a summary of the scalar `data` keys, and the timestamp.
+- **Status and route read like identifiers** (`billing_worker`). Values are now
+  humanised (`Billing worker`).
+
+Polish on top of that:
+
+- Motion: shared easing tokens, real press states on buttons/tiles/nav
+  (`translateY(1px) scale(.99)` + inset shadow), hover lift on KPI tiles,
+  panel entrance animation, disclosure fade, reduced-motion overrides.
+- Loading: shimmer skeletons for task rows, approval cards and tables instead of
+  a blank panel, plus `aria-busy` on every in-flight control.
+- Fitting: text-wrapping rules for headings and prose, ellipsis + `title` on
+  truncated ids and requests, `overflow-wrap: anywhere` for long values, code
+  that wraps inside cards but stays nowrap for ids, themed scrollbars,
+  tabular numerals so counters do not jitter.
+
+**Verified:** `npm run build` passes. CDP run: fill the form, submit →
+`waiting for approval`, click Approve → confirm shows `Confirm ₹300.00 refund`,
+confirm → `completed`. Screenshotted the resulting task card, the confirm state
+and the deployed site.
+
 ## Known issues and honest limitations
 
 - Optional API-key auth exists (`API_KEY` / `API_KEYS`); no RBAC and approval is single-reviewer.
