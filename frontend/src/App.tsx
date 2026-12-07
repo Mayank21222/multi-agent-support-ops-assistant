@@ -1,31 +1,51 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
-import type { Health, TaskView } from "./types";
+import type { Health, TaskRecord, TaskView } from "./types";
 import Approvals from "./components/Approvals";
 import Evaluation from "./components/Evaluation";
-import HealthPanel from "./components/HealthPanel";
 import Jobs from "./components/Jobs";
 import Memory from "./components/Memory";
 import NewRequest from "./components/NewRequest";
+import Sidebar from "./components/Sidebar";
 import Tasks from "./components/Tasks";
 import { Spinner, relativeTime } from "./components/ui";
+import { IconAlert, IconBolt, IconRefresh, IconServer, IconShield } from "./icons";
 import { ToastProvider } from "./hooks/useToast";
 
 export type Tab = "request" | "approvals" | "tasks" | "memory" | "jobs" | "evaluation";
 
-const TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: "request", label: "New request", icon: "💬" },
-  { id: "approvals", label: "Approvals", icon: "🛂" },
-  { id: "tasks", label: "Tasks", icon: "🗂️" },
-  { id: "memory", label: "Memory", icon: "🧠" },
-  { id: "jobs", label: "Job queue", icon: "⚙️" },
-  { id: "evaluation", label: "Evaluation", icon: "📊" },
-];
+const SECTIONS: Record<Tab, { title: string; description: string }> = {
+  request: {
+    title: "New request",
+    description: "Send a customer message through the supervisor and watch the routing decision.",
+  },
+  approvals: {
+    title: "Approvals",
+    description: "High-value refunds wait here until a human decides. Nothing executes without you.",
+  },
+  tasks: {
+    title: "Tasks",
+    description: "Every workflow with its route, worker, trace and approval state.",
+  },
+  memory: {
+    title: "Memory",
+    description: "Scoped facts the assistant remembers, isolated per user and per case.",
+  },
+  jobs: {
+    title: "Job queue",
+    description: "Durable background work with idempotency, backoff and dead-lettering.",
+  },
+  evaluation: {
+    title: "Evaluation",
+    description: "The fixed 41-task suite, with metrics that record the provider that produced them.",
+  },
+};
+
+const TAB_IDS = Object.keys(SECTIONS) as Tab[];
 
 function tabFromHash(): Tab {
   const value = window.location.hash.replace(/^#\/?/, "");
-  return TABS.some((tab) => tab.id === value) ? (value as Tab) : "request";
+  return TAB_IDS.includes(value as Tab) ? (value as Tab) : "request";
 }
 
 function Console() {
@@ -38,40 +58,34 @@ function Console() {
   const [caseId, setCaseId] = useState("");
   const [task, setTask] = useState<TaskView | null>(null);
   const [approvalCount, setApprovalCount] = useState<number | null>(null);
-  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [recentTasks, setRecentTasks] = useState<TaskRecord[]>([]);
 
-  const checkHealth = useCallback(async () => {
+  const refresh = useCallback(async () => {
     setChecking(true);
-    try {
-      setHealth(await api<Health>("/health"));
+    const [healthResult, approvalsResult, tasksResult] = await Promise.allSettled([
+      api<Health>("/health"),
+      api<unknown[]>("/approvals/pending"),
+      api<TaskRecord[]>("/tasks?limit=100"),
+    ]);
+
+    if (healthResult.status === "fulfilled") {
+      setHealth(healthResult.value);
       setHealthError(null);
-    } catch (err) {
+    } else {
       setHealth(null);
-      setHealthError((err as Error).message);
-    } finally {
-      setChecking(false);
-      setCheckedAt(new Date());
+      setHealthError((healthResult.reason as Error).message);
     }
-  }, []);
-
-  const countApprovals = useCallback(async () => {
-    try {
-      const pending = await api<unknown[]>("/approvals/pending");
-      setApprovalCount(pending.length);
-    } catch {
-      setApprovalCount(null);
-    }
+    setApprovalCount(approvalsResult.status === "fulfilled" ? approvalsResult.value.length : null);
+    setRecentTasks(tasksResult.status === "fulfilled" ? tasksResult.value : []);
+    setChecking(false);
+    setCheckedAt(new Date());
   }, []);
 
   useEffect(() => {
-    void checkHealth();
-    const timer = window.setInterval(() => void checkHealth(), 30000);
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 30000);
     return () => window.clearInterval(timer);
-  }, [checkHealth]);
-
-  useEffect(() => {
-    void countApprovals();
-  }, [countApprovals, tab]);
+  }, [refresh]);
 
   useEffect(() => {
     function sync() {
@@ -88,114 +102,147 @@ function Console() {
     }
   }, []);
 
-  function onTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
-    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft" && event.key !== "Home" && event.key !== "End") {
-      return;
-    }
-    event.preventDefault();
-    const last = TABS.length - 1;
-    const target =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? last
-          : event.key === "ArrowRight"
-            ? (index + 1) % TABS.length
-            : (index - 1 + TABS.length) % TABS.length;
-    selectTab(TABS[target].id);
-    tabRefs.current[target]?.focus();
-  }
-
-  const online = health?.status === "ok";
+  const section = SECTIONS[tab];
+  const bundledProvider = health?.provider ?? "";
+  const providerName = bundledProvider.replace(/\+(rulebased-fallback)$/, "");
+  const [providerKind, ...providerRest] = providerName.split(":");
+  const providerModel = providerRest.join(":");
+  const providerDegraded = bundledProvider.endsWith("+rulebased-fallback");
+  const completed = recentTasks.filter((item) => item.status === "completed").length;
+  const waiting = recentTasks.filter(
+    (item) =>
+      item.status === "waiting_for_approval" || item.status === "waiting_for_clarification",
+  ).length;
+  const completionRate = recentTasks.length
+    ? Math.round((completed / recentTasks.length) * 100)
+    : null;
 
   return (
     <div className="app">
-      <HealthPanel health={health} error={healthError} loading={checking && !health} />
+      <Sidebar
+        health={health}
+        error={healthError}
+        tab={tab}
+        onSelect={selectTab}
+        approvalCount={approvalCount}
+      />
 
       <main className="main">
-        <header className="masthead">
-          <div>
-            <h1>Multi-Agent Support &amp; Operations Assistant</h1>
-            <p className="muted">
-              LangGraph supervisor → billing/technical workers · SQLite checkpoints · human approval
-              interrupts · durable job queue. All data is synthetic.
-            </p>
-          </div>
-          <div className="masthead-actions">
-            <div className={`health-chip ${online ? "" : "health-chip-bad"}`} title="Live API health">
-              <span className={`dot ${online ? "dot-ok" : "dot-bad"}`} />
-              <span>{health ? health.provider : "API offline"}</span>
+        <div className="main-inner">
+          <header className="section-head">
+            <div>
+              <span className="eyebrow">Support operations</span>
+              <h1>{section.title}</h1>
+              <p className="muted">{section.description}</p>
             </div>
-            <button
-              className="btn btn-quiet"
-              onClick={() => void checkHealth()}
-              disabled={checking}
-              title="Re-check API health"
-            >
-              {checking ? <Spinner /> : "Refresh"}
-            </button>
-            {checkedAt && <span className="muted tiny">checked {relativeTime(checkedAt.toISOString())}</span>}
-          </div>
-        </header>
+            <div className="head-actions">
+              <button
+                className="btn btn-ghost"
+                onClick={() => void refresh()}
+                disabled={checking}
+                title="Refresh health and counters"
+              >
+                {checking ? <Spinner /> : <IconRefresh size={15} />}
+                <span>Refresh</span>
+              </button>
+              {checkedAt && <span className="tiny muted">updated {relativeTime(checkedAt.toISOString())}</span>}
+            </div>
+          </header>
 
-        {health?.status === "degraded" && (
-          <div className="banner banner-warn" role="alert">
-            The API is running but reports a degraded dependency. Check the provider and database
-            status in the sidebar before relying on results.
-          </div>
-        )}
-
-        <nav className="tabs" role="tablist" aria-label="Console sections">
-          {TABS.map((item, index) => (
-            <button
-              key={item.id}
-              ref={(node) => {
-                tabRefs.current[index] = node;
-              }}
-              id={`tab-${item.id}`}
-              role="tab"
-              aria-selected={tab === item.id}
-              aria-controls={`panel-${item.id}`}
-              tabIndex={tab === item.id ? 0 : -1}
-              className={`tab ${tab === item.id ? "tab-active" : ""}`}
-              onClick={() => selectTab(item.id)}
-              onKeyDown={(event) => onTabKeyDown(event, index)}
-            >
-              <span aria-hidden>{item.icon}</span> {item.label}
-              {item.id === "approvals" && approvalCount ? (
-                <span className="count" aria-label={`${approvalCount} pending`}>
-                  {approvalCount}
-                </span>
-              ) : null}
-            </button>
-          ))}
-        </nav>
-
-        <div className="panel" id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`}>
-          {tab === "request" && (
-            <NewRequest
-              userId={userId}
-              caseId={caseId}
-              task={task}
-              onTask={setTask}
-              onUserChange={setUserId}
-              onCaseChange={setCaseId}
-            />
+          {health?.status === "degraded" && (
+            <div className="banner banner-warn" role="alert">
+              <IconAlert size={16} />
+              <span>
+                The API is running but one dependency is degraded. Check the provider and database
+                status before trusting results.
+              </span>
+            </div>
           )}
-          {tab === "approvals" && <Approvals onDecided={() => void countApprovals()} />}
-          {tab === "tasks" && <Tasks onOpenTask={(next) => { setTask(next); selectTab("request"); }} />}
-          {tab === "memory" && <Memory userId={userId} onUserChange={setUserId} />}
-          {tab === "jobs" && <Jobs />}
-          {tab === "evaluation" && <Evaluation serverless={Boolean(health?.serverless)} />}
-        </div>
 
-        <footer className="footer">
-          <span>
-            Refund auto-approval limit and all policy values are illustrative, not real business
-            policy.
-          </span>
-          <span>API health refreshes every 30s.</span>
-        </footer>
+          <div className="kpis">
+            <button className="kpi" onClick={() => selectTab("approvals")}>
+              <span className="kpi-icon kpi-icon-amber">
+                <IconShield size={18} />
+              </span>
+              <span className="kpi-label">Pending approvals</span>
+              <span className="kpi-value">{approvalCount ?? "—"}</span>
+              <span className="kpi-foot">{approvalCount ? "waiting on a reviewer" : "nothing waiting"}</span>
+            </button>
+
+            <button className="kpi" onClick={() => selectTab("tasks")}>
+              <span className="kpi-icon kpi-icon-indigo">
+                <IconBolt size={18} />
+              </span>
+              <span className="kpi-label">Tasks tracked</span>
+              <span className="kpi-value">{recentTasks.length || "—"}</span>
+              <span className="kpi-foot">
+                {waiting ? `${waiting} in progress` : "no open workflows"}
+              </span>
+            </button>
+
+            <button className="kpi" onClick={() => selectTab("tasks")}>
+              <span className="kpi-icon kpi-icon-green">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v5l3 2" strokeLinecap="round" />
+                </svg>
+              </span>
+              <span className="kpi-label">Completion</span>
+              <span className="kpi-value">{completionRate === null ? "—" : `${completionRate}%`}</span>
+              <span className="kpi-foot">
+                {completed} of {recentTasks.length || 0} completed
+              </span>
+            </button>
+
+            <div className={`kpi kpi-static ${health?.provider_healthy === false || providerDegraded ? "kpi-warn" : ""}`}>
+              <span className="kpi-icon kpi-icon-slate">
+                <IconServer size={18} />
+              </span>
+              <span className="kpi-label">Provider</span>
+              <span className="kpi-value kpi-value-sm" title={bundledProvider}>
+                {providerKind || "offline"}
+                {providerModel ? <span className="kpi-model">{providerModel}</span> : null}
+              </span>
+              <span className="kpi-foot">
+                {health ? (health.provider_healthy ? "healthy" : "unhealthy") : "no API connection"}
+                {health?.serverless ? " · serverless" : ""}
+              </span>
+            </div>
+          </div>
+
+          <section className="panel" id={`panel-${tab}`} role="tabpanel" aria-labelledby={`nav-${tab}`}>
+            {tab === "request" && (
+              <NewRequest
+                userId={userId}
+                caseId={caseId}
+                task={task}
+                onTask={setTask}
+                onUserChange={setUserId}
+                onCaseChange={setCaseId}
+              />
+            )}
+            {tab === "approvals" && <Approvals onDecided={() => void refresh()} />}
+            {tab === "tasks" && (
+              <Tasks
+                onOpenTask={(next) => {
+                  setTask(next);
+                  selectTab("request");
+                }}
+              />
+            )}
+            {tab === "memory" && <Memory userId={userId} onUserChange={setUserId} />}
+            {tab === "jobs" && <Jobs />}
+            {tab === "evaluation" && <Evaluation serverless={Boolean(health?.serverless)} />}
+          </section>
+
+          <footer className="footer">
+            <span>
+              Refund threshold and policy values are illustrative. All customers, invoices and
+              refunds are synthetic.
+            </span>
+            <span>Health refreshes every 30s.</span>
+          </footer>
+        </div>
       </main>
     </div>
   );

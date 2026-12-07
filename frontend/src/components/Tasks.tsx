@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { TaskRecord, TaskView } from "../types";
 import TaskCard from "./TaskCard";
+import { IconChevron } from "../icons";
 import {
   Card,
   Empty,
@@ -81,34 +82,38 @@ export default function Tasks({ onOpenTask }: { onOpenTask?: (task: TaskView) =>
       title="Recent tasks"
       subtitle="Every routing decision, tool call and approval is persisted with the task."
       actions={
-        <>
-          <input
-            className="filter"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Filter by text, id or user"
-            aria-label="Filter tasks"
-          />
-          <select value={status} onChange={(event) => setStatus(event.target.value as typeof status)} aria-label="Filter by status">
-            {STATUSES.map((value) => (
-              <option key={value} value={value}>
-                {value === "all" ? "all statuses" : value.replace(/_/g, " ")}
-              </option>
-            ))}
-          </select>
-          <select value={limit} onChange={(event) => setLimit(Number(event.target.value))} aria-label="Rows">
-            {[10, 25, 50, 100].map((value) => (
-              <option key={value} value={value}>
-                {value} rows
-              </option>
-            ))}
-          </select>
-          <button className="btn" onClick={() => void load(limit)} disabled={loading}>
-            {loading ? <Spinner /> : "Refresh"}
-          </button>
-        </>
+        <button className="btn" onClick={() => void load(limit)} disabled={loading}>
+          {loading ? <Spinner /> : "Refresh"}
+        </button>
       }
     >
+      <div className="toolbar">
+        <input
+          className="filter"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Filter by text, id or user"
+          aria-label="Filter tasks"
+        />
+        <select value={status} onChange={(event) => setStatus(event.target.value as typeof status)} aria-label="Filter by status">
+          {STATUSES.map((value) => (
+            <option key={value} value={value}>
+              {value === "all" ? "all statuses" : value.replace(/_/g, " ")}
+            </option>
+          ))}
+        </select>
+        <select value={limit} onChange={(event) => setLimit(Number(event.target.value))} aria-label="Rows">
+          {[10, 25, 50, 100].map((value) => (
+            <option key={value} value={value}>
+              {value} rows
+            </option>
+          ))}
+        </select>
+        <span className="muted small toolbar-note">
+          {visible.length} of {tasks.length} shown
+        </span>
+      </div>
+
       <ErrorBanner message={error} />
       {tasks.length === 0 && !loading && (
         <Empty>No tasks yet. Send a request from the first tab.</Empty>
@@ -133,8 +138,8 @@ export default function Tasks({ onOpenTask }: { onOpenTask?: (task: TaskView) =>
                   {relativeTime(task.created_at)}
                 </time>
               </span>
-              <span className="chevron" aria-hidden>
-                {openId === task.task_id ? "▾" : "▸"}
+              <span className={`chevron ${openId === task.task_id ? "chevron-open" : ""}`} aria-hidden>
+                <IconChevron size={15} />
               </span>
             </button>
             {openId === task.task_id && (

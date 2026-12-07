@@ -217,6 +217,29 @@ returns `400` with the CLI guidance, a 2-task run returns `200` with real
 metrics, and the console renders the ephemeral storage badge and the capped
 limit in a headless browser.
 
+## 2026-12-07 — Milestone 11: visual redesign
+
+The first React pass worked but looked like a styled form. Rebuilt the surface
+around an operations-console layout:
+
+- **Structure:** navigation moved into a dark sidebar (icon + label + approval
+  count), with a page header that states the section and what it is for. The
+  content area carries the work instead of a row of tabs above a form.
+- **Overview:** a four-tile KPI strip (pending approvals, tracked tasks,
+  completion rate, provider health) so the state of the system is visible before
+  reading any table. Tiles for approvals and tasks navigate on click.
+- **Visual system:** Inter Variable bundled locally (no CDN call), a single token
+  set for colour/radius/shadow, 11 inline SVG icons replacing emoji, refined
+  pills with status dots, a proper table treatment, timeline styling for the
+  execution log, and a dashed empty state.
+- **Interaction:** hover/active states on cards, rows and buttons; icon-only
+  navigation with a badge on narrow screens; reduced-motion support.
+
+**Verified:** `npm run build` (tsc + vite) passes. Screenshotted every section in
+headless Chrome at 1500px and 500px; fixed a real horizontal-overflow bug found
+at narrow widths (`min-width: 0` on grid children plus icon-only nav). Deployed
+to Vercel; the production console renders the new layout against the live API.
+
 ## Known issues and honest limitations
 
 - Optional API-key auth exists (`API_KEY` / `API_KEYS`); no RBAC and approval is single-reviewer.

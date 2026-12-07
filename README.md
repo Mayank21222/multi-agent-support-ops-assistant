@@ -169,10 +169,12 @@ the graph small makes routing accuracy, state, and failure modes testable.
   max attempts, dead-letter, history, requeue. Optional Celery/Redis adapter.
 - FastAPI endpoints for tasks, clarifications, approvals, memory, jobs, health,
   and evaluation.
-- React + TypeScript reviewer console (Vite): new request, approval queue, task
-  history, memory, job queue and evaluation. It is a static SPA and a thin HTTP
-  client; no workflow logic is duplicated in the browser. See
-  [`frontend/`](frontend) and [`docs/deployment.md`](docs/deployment.md).
+- React + TypeScript reviewer console (Vite): sidebar navigation, a KPI overview
+  (pending approvals, tracked tasks, completion, provider), then new request,
+  approval queue, task history with an execution timeline, scoped memory, job
+  queue and evaluation. It is a static SPA and a thin HTTP client; no workflow
+  logic is duplicated in the browser. See [`frontend/`](frontend) and
+  [`docs/deployment.md`](docs/deployment.md).
 - Optional free-tier Google Gemini provider, local Ollama, and a transparent
   fallback wrapper. The provider actually used is always recorded.
 - Optional PostgreSQL checkpointer and ChromaDB memory adapters.

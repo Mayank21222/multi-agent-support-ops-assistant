@@ -48,7 +48,7 @@ export default function Evaluation({ serverless }: { serverless: boolean }) {
 
   return (
     <Card
-      title="Evaluation"
+      title="Run the fixed suite"
       subtitle="41 fixed tasks. Rule-based is a deterministic baseline; Ollama and Gemini are real model runs. Reports record the provider that produced the numbers."
     >
       {serverless && (
