@@ -34,7 +34,40 @@
   --sidebar-w: 260px;
   --font: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
+  --code-bg: #f1f3f9;
+  --code-border: #e8eaf3;
+
   color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #0f1117;
+  --surface: #161922;
+  --surface-2: #1c2030;
+  --ink: #e7ebf7;
+  --ink-2: #c3c9da;
+  --muted: #8a93ab;
+  --muted-2: #6b7390;
+  --line: #262b3d;
+  --line-strong: #333a52;
+
+  --brand: #7d90ff;
+  --brand-deep: #6378ff;
+  --brand-soft: #1e2547;
+
+  --green: #43d17f;
+  --green-soft: #132a1f;
+  --amber: #f0b429;
+  --amber-soft: #2a2008;
+  --red: #ff7a6b;
+  --red-soft: #2a1412;
+  --blue: #7aa2ff;
+  --blue-soft: #15203a;
+
+  --code-bg: #1c2030;
+  --code-border: #262b3d;
+
+  color-scheme: dark;
 }
 
 * {
@@ -110,8 +143,8 @@ pre {
 }
 
 code {
-  background: #f1f3f9;
-  border: 1px solid #e8eaf3;
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
   color: var(--ink-2);
   padding: 1px 5px;
   border-radius: 5px;
@@ -346,6 +379,29 @@ hr {
   font-size: 0.76rem;
   color: #ffb5ab;
   overflow-wrap: anywhere;
+}
+
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 11px;
+  margin-bottom: 8px;
+  border-radius: 9px;
+  border: 1px solid #2a3048;
+  background: #171b2b;
+  color: #c3c9da;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.theme-toggle:hover {
+  background: #1e2336;
+  color: #e7ebf7;
+  border-color: #3a4060;
 }
 
 .sidebar-link {

@@ -1,7 +1,7 @@
 import type { ComponentType, KeyboardEvent } from "react";
 import { API_BASE } from "../api";
 import type { Health } from "../types";
-import { IconBrain, IconChart, IconChat, IconLayers, IconQueue, IconShield } from "../icons";
+import { IconBrain, IconChart, IconChat, IconLayers, IconMoon, IconQueue, IconShield, IconSun } from "../icons";
 import type { Tab } from "../App";
 
 const NAV: { id: Tab; label: string; icon: ComponentType<{ size?: number }> }[] = [
@@ -13,12 +13,14 @@ const NAV: { id: Tab; label: string; icon: ComponentType<{ size?: number }> }[] 
   { id: "evaluation", label: "Evaluation", icon: IconChart },
 ];
 
-export default function Sidebar({ health, error, tab, onSelect, approvalCount }: {
+export default function Sidebar({ health, error, tab, onSelect, approvalCount, theme, onToggleTheme }: {
   health: Health | null;
   error: string | null;
   tab: Tab;
   onSelect: (tab: Tab) => void;
   approvalCount: number | null;
+  theme: "light" | "dark";
+  onToggleTheme: () => void;
 }) {
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
@@ -132,6 +134,11 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
           )}
           {error && <p className="sidebar-error">{error}</p>}
         </div>
+
+        <button className="theme-toggle" onClick={onToggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
+          {theme === "dark" ? <IconSun size={15} /> : <IconMoon size={15} />}
+          <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
+        </button>
 
         <a className="sidebar-link" href={`${API_BASE}/docs`} target="_blank" rel="noreferrer">
           API reference ↗

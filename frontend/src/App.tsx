@@ -59,6 +59,24 @@ function Console() {
   const [task, setTask] = useState<TaskView | null>(null);
   const [approvalCount, setApprovalCount] = useState<number | null>(null);
   const [recentTasks, setRecentTasks] = useState<TaskRecord[]>([]);
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try {
+      const stored = localStorage.getItem("theme");
+      if (stored === "light" || stored === "dark") return stored;
+    } catch {
+      /* ignore */
+    }
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("theme", theme);
+    } catch {
+      /* ignore */
+    }
+  }, [theme]);
 
   const refresh = useCallback(async (silent = false) => {
     if (!silent) setChecking(true);
@@ -125,6 +143,8 @@ function Console() {
         tab={tab}
         onSelect={selectTab}
         approvalCount={approvalCount}
+        theme={theme}
+        onToggleTheme={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
       />
 
       <main className="main">
