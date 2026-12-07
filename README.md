@@ -280,6 +280,7 @@ All settings are environment variables (see `.env.example`).
 | `LLM_PROVIDER` | `auto` | `auto` tries Gemini, then Ollama, then falls back; `gemini`/`ollama` require that provider; `rulebased` never calls a model. |
 | `GEMINI_API_KEY` | empty | Optional free-tier key. Empty disables Gemini. Never logged. |
 | `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model id. |
+| `GEMINI_MIN_INTERVAL_SECONDS` | `0` | Minimum spacing between Gemini calls. Set ~6 for a full free-tier evaluation to avoid HTTP 429s. |
 | `OLLAMA_MODEL` | `qwen2.5:7b` | Local model tag. |
 | `REFUND_AUTO_APPROVAL_LIMIT_INR` | `100` | Illustrative threshold; above this a human must approve. |
 | `MAX_WORKFLOW_STEPS` | `8` | Hard step budget. |
@@ -390,28 +391,31 @@ latency. There are no paid API costs.
 ### Measured results
 
 <!-- RESULTS:START -->
-Both runs use the same 41 tasks and the same report generator. Report paths are
-real files in `reports/`.
+All three runs use the same 41 tasks and the same report generator. Report paths
+are real files in `reports/`.
 
-| Metric | Rule-based baseline | Ollama `qwen2.5:7b` |
-|---|---|---|
-| Routing accuracy | 1.0000 | **0.9268** |
-| Worker selection accuracy | 1.0000 | **0.9062** |
-| Approval precision | 1.0000 | **1.0000** |
-| Approval recall | 1.0000 | **1.0000** |
-| Task outcome match rate | 1.0000 | **0.8780** |
-| Clarification accuracy | 1.0000 | **0.7778** |
-| Memory use accuracy | 1.0000 | **0.7500** |
-| Retry success rate | 1.0000 | **1.0000** |
-| Duplicate action prevention | 1.0000 | **1.0000** |
-| Dead-letter rate | 1.0000 | **1.0000** |
-| Average steps | 5.59 | **5.37** |
-| Average latency | 11.73 ms | **23,387 ms** |
-| p95 latency | 18.52 ms | **106,247 ms** |
+| Metric | Rule-based baseline | Ollama `qwen2.5:7b` | Gemini `2.5-flash` |
+|---|---|---|---|
+| Routing accuracy | 1.0000 | **0.9268** | **0.8780** |
+| Worker selection accuracy | 1.0000 | **0.9062** | **0.8750** |
+| Approval precision | 1.0000 | **1.0000** | **1.0000** |
+| Approval recall | 1.0000 | **1.0000** | **1.0000** |
+| Task outcome match rate | 1.0000 | **0.8780** | **0.8780** |
+| Clarification accuracy | 1.0000 | **0.7778** | **0.7778** |
+| Memory use accuracy | 1.0000 | **0.7500** | **0.7500** |
+| Retry success rate | 1.0000 | **1.0000** | **1.0000** |
+| Duplicate action prevention | 1.0000 | **1.0000** | **1.0000** |
+| Dead-letter rate | 1.0000 | **1.0000** | **1.0000** |
+| Average steps | 5.59 | **5.37** | **5.32** |
+| Average latency | 11.73 ms | **23,387 ms** | **9,827 ms** |
+| p95 latency | 18.52 ms | **106,247 ms** | **12,447 ms** |
 
-Reports:
-`reports/evaluation_rulebased_20261207T042913Z.md` and
-`reports/evaluation_ollama_qwen2.5_7b_20261207T042642Z.md`.
+Gemini was run with `GEMINI_MIN_INTERVAL_SECONDS=6` to stay inside the free
+tier's requests-per-minute quota; it completed with zero HTTP 429s and zero
+routing fallbacks. Reports:
+`reports/evaluation_rulebased_20261207T042913Z.md`,
+`reports/evaluation_ollama_qwen2.5_7b_20261207T042642Z.md`, and
+`reports/evaluation_gemini_gemini-2.5-flash_20261207T062147Z.md`.
 
 **What the model actually got wrong** (kept in the report, not smoothed over):
 
@@ -425,14 +429,17 @@ Reports:
   ×1. Every other route was diagonal.
 - Approval: TP=7, FP=0, FN=0 across 13 tasks with a boolean expectation; the
   risky-action gate held on every task.
-- The run produced 4 routing-fallback log lines (invalid JSON on the first
-  attempt), all recovered deterministically. The report marks
+- The Ollama run produced 4 routing-fallback log lines (invalid JSON on the
+  first attempt), all recovered deterministically. The report marks
   `is_llm_evaluation=true`.
+- Gemini sent `bill_low_approve_note` to clarification, completed `bill_vague`
+  without asking, and treated both memory-conditioned tasks as out of scope.
+  It held the approval gate on all 7 risky tasks and had no routing fallbacks.
 
 The rule-based row is a **regression baseline**, not evidence that an LLM
 performs equally well. Its 1.0s are expected on a dataset written in the same
-keyword vocabulary. The Ollama row is the real model measurement on this
-machine; latency includes local 7B generation and varies widely.
+keyword vocabulary. The Ollama and Gemini rows are real model measurements;
+latency includes generation and network time and varies widely.
 
 <!-- RESULTS:END -->
 
@@ -441,11 +448,11 @@ machine; latency includes local 7B generation and varies widely.
 - The rule-based baseline is deterministic keyword/regex routing. It is
   expected to score highly on a dataset written in the same vocabulary. It is a
   **regression baseline**, not evidence that an LLM performs equally well.
-- The Ollama run is the real model evaluation included here. Failures and
-  fallbacks are kept in the report.
-- The Gemini adapter is covered by mocked unit tests and a real demo path, but
-  no full 41-task Gemini report is claimed because that needs the operator's
-  free-tier key and quota. Run `--provider gemini` to produce one.
+- The Ollama and Gemini runs are real model evaluations included here.
+  Failures and fallbacks are kept in their reports.
+- The Gemini row is a real full 41-task run with the operator's free-tier key,
+  paced at 6 seconds per request. Free-tier quotas can change; the report records
+  the provider that actually produced the numbers.
 - Latency is wall-clock on the development machine and will vary.
 - `avg_steps` counts graph node transitions, including validation and
   finalization.
@@ -529,7 +536,7 @@ src/support_ops/
 data/
   synthetic/support_data.json
   evaluation/support_tasks.jsonl
-tests/                  78 pytest tests
+tests/                  80 pytest tests
 docs/architecture.md    deeper design notes
 docs/deployment.md      Streamlit Cloud + Gemini deployment guide
 streamlit_app.py        Streamlit Cloud entry shim (adds src/ to sys.path)
@@ -562,8 +569,9 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
   system then falls back or fails safely rather than pretending.
 - The technical worker retrieves fixed KB articles by keyword; it does not
   browse or call a real support platform.
-- Approval is single-reviewer and has no role-based access control. Add auth
-  before exposing the API.
+- Optional API-key auth is built in (`API_KEY` / `API_KEYS`, sent as
+  `X-API-Key`), but there is no role-based access control and approval is
+  single-reviewer. Add reviewer roles before exposing the API widely.
 - Streamlit is a reviewer console, not a production frontend.
 - The queue's automatic in-process worker is disabled in tests to keep timing
   deterministic; API/UI jobs are processed by `/jobs/run-due` or the worker
@@ -572,8 +580,8 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
   tasks, approvals, memory and queue history. Use the split API deployment and a
   persistent disk/database for durability.
 - Gemini free-tier quota and model availability can change; `auto` falls back
-  loudly when a call fails. The included full evaluation was run on local
-  Ollama, not Gemini.
+  loudly when a call fails. Full evaluations should set
+  `GEMINI_MIN_INTERVAL_SECONDS=6` to avoid HTTP 429s.
 
 **Next improvements:** authentication and reviewer roles, PostgreSQL for all
 repositories, a real ticket/CRM adapter behind the tool interface, and a
@@ -581,7 +589,7 @@ CI-recorded model run with variance across seeds/temperatures.
 
 ---
 
-## Portfolio artifacts
+## Project artifacts
 
 - **Demo:** `python -m support_ops.demo` (or `make demo`); the transcript in
   [`docs/demo-transcript.txt`](docs/demo-transcript.txt) is real output from
@@ -594,11 +602,11 @@ CI-recorded model run with variance across seeds/temperatures.
 - **One-command startup:** `make docker-up` (API + UI), `make ui-embedded`
   (single Streamlit process), or `make demo` (no container).
 
-### Resume bullets (verified only)
+### Verified engineering highlights
 
 - Built a LangGraph supervisor with billing and technical workers, SQLite
   checkpointing, structured routing validation, and a real `interrupt()` /
-  resume approval flow; added 68 pytest tests covering approval bypass,
+  resume approval flow; added 80 pytest tests covering approval bypass,
   approval resume, memory isolation, queue retries, and API contracts.
 - Implemented a durable SQLite job queue with idempotency keys, exponential
   backoff, attempt history, and dead-lettering, plus a 41-task evaluation

@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.5-flash"
     gemini_base_url: str = "https://generativelanguage.googleapis.com"
     gemini_timeout_seconds: float = Field(default=90.0, gt=0)
+    # Minimum spacing between Gemini calls. Keep 0 for interactive use; set
+    # about 6 for a full evaluation to stay inside free-tier RPM quotas.
+    gemini_min_interval_seconds: float = Field(default=0.0, ge=0, le=60)
 
     # --- Policy ------------------------------------------------------------
     # Illustrative application default, not a real business policy.

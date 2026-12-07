@@ -6,6 +6,7 @@ runtime and translate domain errors to HTTP status codes.
 
 from __future__ import annotations
 
+import hmac
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
@@ -102,9 +103,13 @@ def create_app(
 
     @app.middleware("http")
     async def _api_key_guard(request: Request, call_next):
-        if configured_keys and request.url.path not in {"/health", "/docs", "/openapi.json"}:
+        public_paths = {"/health", "/docs", "/redoc", "/openapi.json"}
+        if configured_keys and request.url.path not in public_paths:
             supplied = request.headers.get("x-api-key", "")
-            if supplied not in configured_keys:
+            supplied_bytes = supplied.encode("utf-8")
+            if not any(
+                hmac.compare_digest(supplied_bytes, key.encode("utf-8")) for key in configured_keys
+            ):
                 from fastapi.responses import JSONResponse
 
                 return JSONResponse(status_code=401, content={"detail": "Invalid or missing API key"})

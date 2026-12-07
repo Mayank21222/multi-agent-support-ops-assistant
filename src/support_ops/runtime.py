@@ -5,7 +5,6 @@ from __future__ import annotations
 import sqlite3
 import threading
 import traceback
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -18,7 +17,7 @@ from .graph.build import build_graph
 from .graph.nodes import GraphDeps
 from .graph.state import initial_state
 from .memory import MemoryService
-from .observability import configure_logging, get_logger, log_event
+from .observability import configure_logging, get_logger
 from .provider import (
     FallbackProvider,
     LLMProvider,
@@ -260,7 +259,6 @@ class Runtime:
             ),
             step_count=(task.step_count if task else 0),
         )
-        view = self.get_task_view(task_id)
         raise RuntimeWorkflowError(message) from exc
 
     def _persist_from_checkpoint(self, task_id: str, thread_id: str, *, event: str) -> TaskView:

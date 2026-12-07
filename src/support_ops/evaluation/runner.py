@@ -476,7 +476,7 @@ def _render_markdown(report: dict[str, Any]) -> str:
             f"Average latency: {_fmt(report['metrics']['avg_latency_ms'])} ms; "
             f"p95: {_fmt(report['metrics']['p95_latency_ms'])} ms. "
             f"Estimated paid API cost: ${report['cost']['usd_estimate_per_request']:.2f} "
-            "per request (local inference).",
+            "per request (local or free-tier hosted inference).",
             "",
         ]
     )

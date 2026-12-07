@@ -88,7 +88,7 @@ def test_runner_produces_measured_report(tmp_path):
 
 
 def test_runner_labels_rulebased_as_non_llm(tmp_path):
-    report = run_evaluation(
+    run_evaluation(
         provider_name="rulebased", limit=3, output_dir=tmp_path, run_queue_scenarios=False
     )
     markdown_files = list(tmp_path.glob("evaluation_rulebased_*.md"))

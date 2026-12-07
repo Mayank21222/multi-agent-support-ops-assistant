@@ -131,7 +131,7 @@ Streamlit started headless and returned HTTP 200 against a live API.
   normalization, rate-limit error mapping, fallback on invalid JSON, missing
   key, key redaction in health errors, and provider selection.
 
-**Verified:** `76 passed`. The embedded Streamlit app was exercised with
+**Verified:** `80 passed`. The embedded Streamlit app was exercised with
 `streamlit.testing.v1.AppTest`: no exceptions, API healthy, sidebar reported
 `Mode: embedded` and the correct provider. Docker image and container health
 were re-checked after the provider changes.
@@ -142,16 +142,19 @@ were re-checked after the provider changes.
 |---|---|---|---|
 | 2026-12-07 | `rulebased` | 41 | 41/41 expected outcomes; all listed metrics 1.0; avg 5.59 steps; 11.73 ms/task; p95 18.52 ms. Report: `reports/evaluation_rulebased_20261207T042913Z.*`. |
 | 2026-12-07 | `ollama:qwen2.5:7b` | 41 | Routing 0.9268; worker selection 0.9062; approval precision/recall 1.0; completion 0.8780; clarification 0.7778; memory 0.7500; avg 5.37 steps; 23.4 s/task; p95 106.2 s. Report: `reports/evaluation_ollama_qwen2.5_7b_20261207T042642Z.*`. |
-| — | `gemini:*` | — | Not run in this session: needs the operator's free-tier key/quota. Adapter is unit-tested with a mock transport. Run `--provider gemini` to produce a real report. |
+| 2026-12-07 | `gemini:gemini-2.5-flash` | 41 | Routing 0.8780; worker selection 0.8750; approval precision/recall 1.0 (TP=7, FP=0, FN=0); completion 0.8780; clarification 0.7778; memory 0.7500; avg 5.32 steps; 9.83 s/task; p95 12.45 s. Paced at 6 s/request: zero 429s, zero routing fallbacks. Report: `reports/evaluation_gemini_gemini-2.5-flash_20261207T062147Z.*`. |
 
 The rule-based result is a regression baseline and is labelled
 `is_llm_evaluation=false` in the report. The Ollama report keeps its real
 mismatches (two clarification outcomes, two memory-conditioned routes, one
-out-of-scope classification); they are not edited out.
+out-of-scope classification); they are not edited out. Gemini's real
+mismatches are also kept: one billing task sent to clarification, one vague
+billing task completed without asking, and both memory-conditioned tasks
+treated as out of scope.
 
 ## Known issues and honest limitations
 
-- No authentication/RBAC on the API.
+- Optional API-key auth exists (`API_KEY` / `API_KEYS`); no RBAC and approval is single-reviewer.
 - SQLite is single-writer; PostgreSQL is only implemented for checkpoints.
 - Celery, PostgreSQL, and Chroma adapters are implemented but not part of the
   default tested path.

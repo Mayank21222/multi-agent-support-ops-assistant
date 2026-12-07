@@ -132,7 +132,7 @@ def run_demo(*, provider: str, keep_data: bool) -> int:
         success, _ = runtime.enqueue_job(
             idempotency_key="demo:success", job_type="demo_success", payload={}
         )
-        flaky, created = runtime.enqueue_job(
+        flaky, _ = runtime.enqueue_job(
             idempotency_key="demo:flaky", job_type="demo_flaky", payload={}
         )
         duplicate, duplicate_created = runtime.enqueue_job(

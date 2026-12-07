@@ -28,6 +28,17 @@ starts the real FastAPI app and talks to it over HTTP.
    .venv/bin/python -m support_ops.demo --provider gemini
    ```
 
+   Free-tier requests are rate-limited. The provider retries HTTP 429 using
+   Gemini's `Retry-After` / `RetryInfo` delay. For a full 41-task evaluation,
+   pace the calls so the run stays under the per-minute quota:
+
+   ```bash
+   GEMINI_MIN_INTERVAL_SECONDS=6 \
+     .venv/bin/python -m support_ops.evaluation.runner --provider gemini
+   ```
+
+   `GEMINI_MIN_INTERVAL_SECONDS=0` (the default) is right for interactive use.
+
 `auto` tries Gemini first when a key is present, then a local Ollama model,
 then the clearly-labelled deterministic baseline. The provider actually used is
 stored on every task and printed in `/health`, the UI sidebar and evaluation

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -556,6 +558,7 @@ class GeminiProvider(StructuredPromptMixin):
         model: str = "gemini-2.5-flash",
         base_url: str = "https://generativelanguage.googleapis.com",
         timeout_seconds: float = 90.0,
+        min_interval_seconds: float = 0.0,
         client: httpx.Client | None = None,
     ):
         if not api_key.strip():
@@ -570,9 +573,27 @@ class GeminiProvider(StructuredPromptMixin):
         self.name = f"gemini:{model}"
         self._last_error: str | None = None
         self._client = client or httpx.Client(timeout=timeout_seconds)
+        self.min_interval_seconds = max(0.0, float(min_interval_seconds))
+        self._throttle_lock = threading.Lock()
+        self._last_request_at = 0.0
 
     def close(self) -> None:
         self._client.close()
+
+    def _throttle(self) -> None:
+        """Space requests to stay inside free-tier requests-per-minute quotas.
+
+        The lock is held while sleeping so concurrent callers queue instead of
+        bursting. Default is 0 (no pacing); set ``GEMINI_MIN_INTERVAL_SECONDS``
+        to about 6 for a full evaluation on the free tier.
+        """
+        if self.min_interval_seconds <= 0:
+            return
+        with self._throttle_lock:
+            wait = self.min_interval_seconds - (time.monotonic() - self._last_request_at)
+            if wait > 0:
+                time.sleep(wait)
+            self._last_request_at = time.monotonic()
 
     def describe(self) -> str:
         return f"Google Gemini model {self.model} via the Generative Language API"
@@ -598,6 +619,25 @@ class GeminiProvider(StructuredPromptMixin):
         except Exception as exc:  # noqa: BLE001 - health probe must not raise
             self._last_error = str(exc)
             return False
+
+    @staticmethod
+    def _retry_delay_seconds(response: httpx.Response) -> float:
+        """Read Google's Retry-After header or RetryInfo delay, capped at 60s."""
+        retry_after = response.headers.get("Retry-After")
+        if retry_after:
+            try:
+                return min(max(float(retry_after), 0.0), 60.0)
+            except ValueError:
+                pass
+        try:
+            details = response.json().get("error", {}).get("details", [])
+            for detail in details:
+                raw = detail.get("retryDelay")
+                if isinstance(raw, str) and raw.endswith("s"):
+                    return min(max(float(raw[:-1]), 0.0), 60.0)
+        except Exception:  # noqa: BLE001 - best-effort parsing
+            pass
+        return 1.0
 
     @staticmethod
     def _gemini_schema(schema: dict[str, Any]) -> dict[str, Any]:
@@ -641,33 +681,26 @@ class GeminiProvider(StructuredPromptMixin):
         }
         if system_parts:
             payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
-        import time as _time
-
         last_exc: Exception | None = None
         for attempt in range(3):
             try:
+                self._throttle()
                 response = self._client.post(
                     f"{self.base_url}/v1beta/models/{self.model}:generateContent",
                     headers={"x-goog-api-key": self.api_key},
                     json=payload,
                 )
                 if response.status_code == 429:
-                    retry_after = response.headers.get("Retry-After")
-                    delay = 1.0
-                    if retry_after:
-                        try:
-                            delay = min(float(retry_after), 10.0)
-                        except ValueError:
-                            delay = 1.0
+                    delay = self._retry_delay_seconds(response)
                     if attempt < 2:
-                        _time.sleep(delay)
+                        time.sleep(delay)
                         continue
                     raise ProviderError(
                         "gemini_rate_limit",
                         "Gemini free-tier rate limit reached; retry later or use another provider.",
                     )
                 if 500 <= response.status_code < 600 and attempt < 2:
-                    _time.sleep(0.5 * (attempt + 1))
+                    time.sleep(0.5 * (attempt + 1))
                     continue
                 response.raise_for_status()
                 body = response.json()
@@ -675,7 +708,7 @@ class GeminiProvider(StructuredPromptMixin):
             except httpx.TimeoutException as exc:
                 last_exc = exc
                 if attempt < 2:
-                    _time.sleep(0.5 * (attempt + 1))
+                    time.sleep(0.5 * (attempt + 1))
                     continue
                 raise ProviderError("gemini_timeout", f"Gemini timed out: {exc}") from exc
             except ProviderError:
@@ -683,7 +716,7 @@ class GeminiProvider(StructuredPromptMixin):
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
                 if attempt < 2:
-                    _time.sleep(0.5 * (attempt + 1))
+                    time.sleep(0.5 * (attempt + 1))
                     continue
                 raise ProviderError("gemini_error", f"Gemini call failed: {exc}") from exc
         else:
@@ -772,6 +805,7 @@ def build_provider(settings: Any) -> LLMProvider:
             model=settings.gemini_model,
             base_url=settings.gemini_base_url,
             timeout_seconds=settings.gemini_timeout_seconds,
+            min_interval_seconds=settings.gemini_min_interval_seconds,
         )
     if settings.llm_provider == "gemini":
         if gemini is None:

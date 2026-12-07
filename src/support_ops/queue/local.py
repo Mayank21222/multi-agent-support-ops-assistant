@@ -9,7 +9,6 @@ is in ``base.JobQueue`` and a Celery adapter is provided for distributed use.
 from __future__ import annotations
 
 import threading
-import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -18,7 +17,7 @@ from ..config import Settings
 from ..db import Database
 from ..observability import get_logger, log_event
 from ..schemas import JobRecord
-from ..utils import stable_id, utcnow, utcnow_iso
+from ..utils import stable_id, utcnow
 from .base import JobHandler, JobQueue
 
 logger = get_logger(__name__)

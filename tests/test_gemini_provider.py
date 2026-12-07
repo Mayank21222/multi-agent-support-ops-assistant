@@ -127,6 +127,52 @@ def test_rate_limit_is_a_typed_provider_error() -> None:
     provider.close()
 
 
+def test_retry_delay_reads_header_and_retry_info() -> None:
+    header = httpx.Response(429, headers={"Retry-After": "7"}, text="quota")
+    assert GeminiProvider._retry_delay_seconds(header) == 7.0
+
+    body = httpx.Response(
+        429,
+        json={
+            "error": {
+                "details": [
+                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "31s"}
+                ]
+            }
+        },
+    )
+    assert GeminiProvider._retry_delay_seconds(body) == 31.0
+
+    capped = httpx.Response(429, headers={"Retry-After": "600"}, text="quota")
+    assert GeminiProvider._retry_delay_seconds(capped) == 60.0
+
+
+def test_pacing_setting_is_forwarded_to_the_provider(monkeypatch) -> None:
+    captured: dict = {}
+
+    class FakeProvider:
+        name = "gemini:gemini-2.5-flash"
+
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def health(self):
+            return True
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("support_ops.provider.GeminiProvider", FakeProvider)
+    settings = Settings(
+        _env_file=None,
+        llm_provider="gemini",
+        gemini_api_key="test-key",
+        gemini_min_interval_seconds=6,
+    )
+    build_provider(settings)
+    assert captured["min_interval_seconds"] == 6
+
+
 def test_invalid_json_falls_back_to_the_baseline() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
