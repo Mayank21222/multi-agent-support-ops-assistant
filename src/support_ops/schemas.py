@@ -299,4 +299,7 @@ class HealthResponse(BaseModel):
     # Serverless hosts wipe local storage between instances and cap request
     # duration; the console uses this to be explicit and to limit long runs.
     serverless: bool = False
+    # Providers that can actually run here, so the console never offers a
+    # model it cannot reach (for example Ollama on a hosted deployment).
+    eval_providers: list[str] = Field(default_factory=list)
     version: str = "0.1.0"

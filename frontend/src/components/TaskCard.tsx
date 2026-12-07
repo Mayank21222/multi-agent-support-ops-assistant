@@ -278,13 +278,21 @@ export default function TaskCard({ task, onUpdate }: {
         </details>
       )}
 
-      <details>
-        <summary onClick={(event) => { event.preventDefault(); void loadHistory(); }}>
-          {history ? "Hide task history" : "Task history (events, route history)"}
-          {historyBusy ? " …" : ""}
-        </summary>
+      <div className="history-disclosure">
+        <button
+          className="btn btn-quiet"
+          onClick={() => void loadHistory()}
+          disabled={historyBusy}
+          aria-expanded={Boolean(history)}
+        >
+          {historyBusy
+            ? "Loading task history…"
+            : history
+              ? "Hide task history"
+              : "Load task history (events, route history)"}
+        </button>
         {history && <Json value={history} />}
-      </details>
+      </div>
     </div>
   );
 }

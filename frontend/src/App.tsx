@@ -60,8 +60,8 @@ function Console() {
   const [approvalCount, setApprovalCount] = useState<number | null>(null);
   const [recentTasks, setRecentTasks] = useState<TaskRecord[]>([]);
 
-  const refresh = useCallback(async () => {
-    setChecking(true);
+  const refresh = useCallback(async (silent = false) => {
+    if (!silent) setChecking(true);
     const [healthResult, approvalsResult, tasksResult] = await Promise.allSettled([
       api<Health>("/health"),
       api<unknown[]>("/approvals/pending"),
@@ -77,13 +77,13 @@ function Console() {
     }
     setApprovalCount(approvalsResult.status === "fulfilled" ? approvalsResult.value.length : null);
     setRecentTasks(tasksResult.status === "fulfilled" ? tasksResult.value : []);
-    setChecking(false);
+    if (!silent) setChecking(false);
     setCheckedAt(new Date());
   }, []);
 
   useEffect(() => {
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 30000);
+    const timer = window.setInterval(() => void refresh(true), 30000);
     return () => window.clearInterval(timer);
   }, [refresh]);
 
@@ -238,7 +238,12 @@ function Console() {
             )}
             {tab === "memory" && <Memory userId={userId} onUserChange={setUserId} />}
             {tab === "jobs" && <Jobs />}
-            {tab === "evaluation" && <Evaluation serverless={Boolean(health?.serverless)} />}
+            {tab === "evaluation" && (
+              <Evaluation
+                serverless={Boolean(health?.serverless)}
+                providers={health?.eval_providers ?? []}
+              />
+            )}
           </section>
 
           <footer className="footer">

@@ -19,6 +19,7 @@ export interface Health {
   queue_backend: string;
   queue_pending: number;
   serverless: boolean;
+  eval_providers: string[];
   version: string;
 }
 

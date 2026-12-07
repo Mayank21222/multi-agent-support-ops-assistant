@@ -740,6 +740,23 @@ class GeminiProvider(StructuredPromptMixin):
         return text
 
 
+def ollama_available(base_url: str, model: str, timeout_seconds: float = 1.0) -> bool:
+    """Cheap probe used when reporting which evaluation providers exist.
+
+    Ollama only exists on the machine that runs it, so a hosted deployment can
+    never reach it. Callers skip the probe on serverless platforms (where
+    ``localhost`` is the function instance) and only list it when a local
+    server answers with the configured model installed.
+    """
+    try:
+        response = httpx.get(f"{base_url.rstrip('/')}/api/tags", timeout=timeout_seconds)
+        response.raise_for_status()
+        names = {item.get("name") for item in response.json().get("models", [])}
+        return model in names or f"{model}:latest" in names
+    except Exception:  # noqa: BLE001 - capability probe must never raise
+        return False
+
+
 class FallbackProvider:
     """Use Ollama when it works, fall back loudly to the deterministic router."""
 

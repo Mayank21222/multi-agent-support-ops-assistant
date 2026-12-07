@@ -323,9 +323,29 @@ def create_app(
                 ),
             )
 
+        # "current" means the provider this process actually selected, which is
+        # not necessarily the configured value (LLM_PROVIDER=auto resolves at
+        # startup, and may have degraded to the rule-based fallback).
         provider = (
-            rt.settings.llm_provider if payload.provider == "current" else payload.provider
+            rt.provider.name.split(":")[0].replace("+rulebased-fallback", "")
+            if payload.provider == "current"
+            else payload.provider
         )
+        available = rt.available_eval_providers()
+        if provider not in available:
+            hint = ""
+            if provider == "ollama" and rt.settings.serverless:
+                hint = (
+                    " Ollama serves models from a local machine (localhost:11434) and a"
+                    " hosted deployment cannot reach it. Run the suite locally instead."
+                )
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Provider '{provider}' is not available here. "
+                    f"Available providers: {', '.join(available)}.{hint}"
+                ),
+            )
         report = run_evaluation(
             provider_name=provider,
             limit=payload.limit,

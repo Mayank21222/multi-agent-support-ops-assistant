@@ -309,6 +309,25 @@ of the third option closes the menu and keeps focus on the trigger, and the
   without the operator's key.
 - The refund threshold and all customer/invoice data are synthetic.
 
+## 2026-12-07 — Milestone 14: only offer providers that can actually run here
+
+- The deployed console no longer lists Ollama as an evaluation option. The API
+  now reports `eval_providers` in `/health` (rule-based always, Gemini when a
+  key is configured, Ollama only on a non-serverless host where a local model
+  server actually answers). The Evaluation dropdown is driven from that list, so
+  a hosted deployment shows only the providers it can reach.
+- `/evaluate` now rejects an unavailable provider with a clear 400 instead of
+  raising a mid-run 500 (for example selecting Ollama on Vercel).
+- Evaluation results render as labelled metric cards (routing, approvals,
+  queue, latency) with a toggle for the raw JSON, instead of a bare JSON dump.
+- Fixed: a failed task-detail fetch left the spinner forever (now shows an
+  error and a retry button); the task-history disclosure used `preventDefault`
+  on its summary so its content never opened (now a real toggle button); the
+  30-second background refresh no longer disabled the Refresh button every
+  half minute; the limit input no longer turns into `NaN` when cleared.
+- `npm run build` and `pytest` (78 passed, 2 skipped) verified; serverless guard
+  verified with a `SERVERLESS=true` instance.
+
 ## Next
 
 - Add authentication and reviewer roles.

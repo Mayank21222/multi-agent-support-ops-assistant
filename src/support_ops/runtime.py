@@ -23,6 +23,7 @@ from .provider import (
     LLMProvider,
     RuleBasedProvider,
     build_provider,
+    ollama_available,
 )
 from .queue.handlers import demo_handlers
 from .queue.local import LocalJobWorker, SQLiteJobQueue
@@ -517,6 +518,22 @@ class Runtime:
             runs.append(run)
         return runs
 
+    def available_eval_providers(self) -> list[str]:
+        """Providers this process can really run an evaluation with.
+
+        ``rulebased`` always works. ``gemini`` needs a configured key. ``ollama``
+        only exists on the machine running it, so a serverless deployment can
+        never reach it and must not advertise it.
+        """
+        providers = ["rulebased"]
+        if self.settings.gemini_api_key:
+            providers.append("gemini")
+        if not self.settings.serverless and ollama_available(
+            self.settings.ollama_base_url, self.settings.ollama_model
+        ):
+            providers.append("ollama")
+        return providers
+
     def health(self) -> dict[str, Any]:
         db_ok = True
         try:
@@ -539,4 +556,5 @@ class Runtime:
             "queue_backend": self.settings.queue_backend,
             "queue_pending": counts.get("pending", 0) + counts.get("running", 0),
             "serverless": self.settings.serverless,
+            "eval_providers": self.available_eval_providers(),
         }

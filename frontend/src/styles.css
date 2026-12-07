@@ -1080,6 +1080,43 @@ textarea:focus {
   line-height: 1.35;
 }
 
+.metric-group {
+  margin-top: 16px;
+}
+
+.metric-group-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+  margin: 0 0 8px;
+}
+
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.metric-card {
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.metric-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+.history-disclosure {
+  display: grid;
+  gap: 10px;
+}
+
 .answer {
   border-left: 3px solid var(--brand);
   background: linear-gradient(90deg, rgba(74, 92, 240, 0.05), transparent 70%);

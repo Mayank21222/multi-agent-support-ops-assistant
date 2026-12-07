@@ -42,6 +42,7 @@ export default function Tasks({ onOpenTask }: { onOpenTask?: (task: TaskView) =>
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TaskView | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -78,14 +79,16 @@ export default function Tasks({ onOpenTask }: { onOpenTask?: (task: TaskView) =>
     if (openId === task.task_id) {
       setOpenId(null);
       setDetail(null);
+      setDetailError(null);
       return;
     }
     setOpenId(task.task_id);
     setDetail(null);
+    setDetailError(null);
     try {
       setDetail(await api<TaskView>(`/tasks/${task.task_id}`));
     } catch (err) {
-      setError((err as Error).message);
+      setDetailError((err as Error).message);
     }
   }
 
@@ -174,6 +177,19 @@ export default function Tasks({ onOpenTask }: { onOpenTask?: (task: TaskView) =>
                       </div>
                     )}
                   </>
+                ) : detailError ? (
+                  <div className="form-actions">
+                    <ErrorBanner message={detailError} />
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        const current = tasks.find((item) => item.task_id === openId);
+                        if (current) void open(current);
+                      }}
+                    >
+                      Retry
+                    </button>
+                  </div>
                 ) : (
                   <p className="muted">
                     <Spinner label="Loading details…" />
