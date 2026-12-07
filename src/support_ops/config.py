@@ -78,6 +78,7 @@ class Settings(BaseSettings):
     # --- UI / API ----------------------------------------------------------
     api_base_url: str = "http://localhost:8000"
     api_key: str = ""
+    api_keys: str = ""
 
     # ------------------------------------------------------------------
     @field_validator("ollama_base_url", "gemini_base_url")

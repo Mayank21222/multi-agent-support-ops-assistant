@@ -90,13 +90,21 @@ def create_app(
         lifespan=lifespan,
     )
 
-    api_key = (settings.api_key if settings is not None else get_settings().api_key).strip()
+    configured_keys = []
+    _settings = settings if settings is not None else get_settings()
+    if _settings.api_key.strip():
+        configured_keys.append(_settings.api_key.strip())
+    for part in (_settings.api_keys or "").split(","):
+        part = part.strip()
+        if part:
+            configured_keys.append(part)
+    configured_keys = list(dict.fromkeys(configured_keys))
 
     @app.middleware("http")
     async def _api_key_guard(request: Request, call_next):
-        if api_key and request.url.path != "/health" and request.url.path != "/docs" and request.url.path != "/openapi.json":
+        if configured_keys and request.url.path not in {"/health", "/docs", "/openapi.json"}:
             supplied = request.headers.get("x-api-key", "")
-            if supplied != api_key:
+            if supplied not in configured_keys:
                 from fastapi.responses import JSONResponse
 
                 return JSONResponse(status_code=401, content={"detail": "Invalid or missing API key"})

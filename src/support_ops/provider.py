@@ -641,25 +641,53 @@ class GeminiProvider(StructuredPromptMixin):
         }
         if system_parts:
             payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
-        try:
-            response = self._client.post(
-                f"{self.base_url}/v1beta/models/{self.model}:generateContent",
-                headers={"x-goog-api-key": self.api_key},
-                json=payload,
-            )
-            if response.status_code == 429:
-                raise ProviderError(
-                    "gemini_rate_limit",
-                    "Gemini free-tier rate limit reached; retry later or use another provider.",
+        import time as _time
+
+        last_exc: Exception | None = None
+        for attempt in range(3):
+            try:
+                response = self._client.post(
+                    f"{self.base_url}/v1beta/models/{self.model}:generateContent",
+                    headers={"x-goog-api-key": self.api_key},
+                    json=payload,
                 )
-            response.raise_for_status()
-            body = response.json()
-        except ProviderError:
-            raise
-        except httpx.TimeoutException as exc:
-            raise ProviderError("gemini_timeout", f"Gemini timed out: {exc}") from exc
-        except Exception as exc:  # noqa: BLE001
-            raise ProviderError("gemini_error", f"Gemini call failed: {exc}") from exc
+                if response.status_code == 429:
+                    retry_after = response.headers.get("Retry-After")
+                    delay = 1.0
+                    if retry_after:
+                        try:
+                            delay = min(float(retry_after), 10.0)
+                        except ValueError:
+                            delay = 1.0
+                    if attempt < 2:
+                        _time.sleep(delay)
+                        continue
+                    raise ProviderError(
+                        "gemini_rate_limit",
+                        "Gemini free-tier rate limit reached; retry later or use another provider.",
+                    )
+                if 500 <= response.status_code < 600 and attempt < 2:
+                    _time.sleep(0.5 * (attempt + 1))
+                    continue
+                response.raise_for_status()
+                body = response.json()
+                break
+            except httpx.TimeoutException as exc:
+                last_exc = exc
+                if attempt < 2:
+                    _time.sleep(0.5 * (attempt + 1))
+                    continue
+                raise ProviderError("gemini_timeout", f"Gemini timed out: {exc}") from exc
+            except ProviderError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                if attempt < 2:
+                    _time.sleep(0.5 * (attempt + 1))
+                    continue
+                raise ProviderError("gemini_error", f"Gemini call failed: {exc}") from exc
+        else:
+            raise ProviderError("gemini_error", f"Gemini call failed: {last_exc}")
 
         candidates = body.get("candidates") or []
         if not candidates:

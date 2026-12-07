@@ -56,6 +56,7 @@ if SUPPORT_OPS_MODE == "embedded":
     embedded_env = {
         "LLM_PROVIDER": _setting("LLM_PROVIDER", "auto") or "auto",
         "API_KEY": _setting("API_KEY", "") or "",
+        "API_KEYS": _setting("API_KEYS", "") or "",
         "GEMINI_API_KEY": _setting("GEMINI_API_KEY", "") or "",
         "GEMINI_MODEL": _setting("GEMINI_MODEL", "gemini-2.5-flash")
         or "gemini-2.5-flash",
@@ -88,6 +89,9 @@ else:
 def api(method: str, path: str, **kwargs):
     headers = dict(kwargs.pop("headers", {}) or {})
     api_key = _setting("API_KEY", "") or ""
+    if not api_key:
+        keys = _setting("API_KEYS", "") or ""
+        api_key = keys.split(",")[0].strip() if keys else ""
     if api_key:
         headers.setdefault("X-API-Key", api_key)
     kwargs["headers"] = headers
