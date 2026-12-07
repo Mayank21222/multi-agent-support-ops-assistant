@@ -2,7 +2,7 @@
 
 All settings are environment-driven (see ``.env.example``). Paths are resolved
 relative to the repository root so the project behaves the same from the CLI,
-the API, Streamlit, and tests.
+the API, and tests.
 """
 
 from __future__ import annotations

@@ -1,7 +1,6 @@
 .venv
 .env
 .env.*
-.streamlit
 var
 reports
 .pytest_cache
