@@ -9,7 +9,7 @@ import NewRequest from "./components/NewRequest";
 import Sidebar from "./components/Sidebar";
 import Tasks from "./components/Tasks";
 import { Spinner, relativeTime } from "./components/ui";
-import { IconAlert, IconBolt, IconRefresh, IconServer, IconShield } from "./icons";
+import { IconAlert, IconBolt, IconMoon, IconRefresh, IconServer, IconShield, IconSun } from "./icons";
 import { ToastProvider } from "./hooks/useToast";
 
 export type Tab = "request" | "approvals" | "tasks" | "memory" | "jobs" | "evaluation";
@@ -78,6 +78,11 @@ function Console() {
     }
   }, [theme]);
 
+  const onToggleTheme = useCallback(
+    () => setTheme((current) => (current === "dark" ? "light" : "dark")),
+    [],
+  );
+
   const refresh = useCallback(async (silent = false) => {
     if (!silent) setChecking(true);
     const [healthResult, approvalsResult, tasksResult] = await Promise.allSettled([
@@ -143,8 +148,6 @@ function Console() {
         tab={tab}
         onSelect={selectTab}
         approvalCount={approvalCount}
-        theme={theme}
-        onToggleTheme={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
       />
 
       <main className="main">
@@ -156,6 +159,14 @@ function Console() {
               <p className="muted">{section.description}</p>
             </div>
             <div className="head-actions">
+              <button
+                className="theme-toggle theme-toggle-compact"
+                onClick={onToggleTheme}
+                aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+                title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+              >
+                {theme === "dark" ? <IconSun size={15} /> : <IconMoon size={15} />}
+              </button>
               <button
                 className="btn btn-ghost"
                 onClick={() => void refresh()}
