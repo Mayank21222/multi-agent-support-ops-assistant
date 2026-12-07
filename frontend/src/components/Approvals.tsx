@@ -1,21 +1,39 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import type { Approval, TaskView } from "../types";
-import { Card, Empty, ErrorBanner, Notice, StatusPill, money, timestamp } from "./ui";
+import type { Approval } from "../types";
+import { useToast } from "../hooks/useToast";
+import {
+  Card,
+  CopyButton,
+  Empty,
+  ErrorBanner,
+  Notice,
+  Spinner,
+  StatusPill,
+  money,
+  relativeTime,
+  timestamp,
+} from "./ui";
 
-export default function Approvals() {
+export default function Approvals({ onDecided }: { onDecided?: () => void }) {
   const [pending, setPending] = useState<Approval[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const toast = useToast();
 
   const load = useCallback(async () => {
+    setLoading(true);
     try {
       setPending(await api<Approval[]>("/approvals/pending"));
       setError(null);
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -28,20 +46,26 @@ export default function Approvals() {
     setError(null);
     setFlash(null);
     try {
-      const task = await api<TaskView>(`/approvals/${approval.approval_id}/decision`, {
-        method: "POST",
-        body: JSON.stringify({
-          decision,
-          decided_by: "console-reviewer",
-          note: notes[approval.approval_id] ?? "",
-        }),
-      });
-      setFlash(
-        decision === "approve"
-          ? `Approved ${approval.approval_id} — workflow resumed, task is now ${task.status}.`
-          : `Rejected ${approval.approval_id} — no refund was executed.`,
+      const task = await api<{ status: string }>(
+        `/approvals/${approval.approval_id}/decision`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            decision,
+            decided_by: "console-reviewer",
+            note: notes[approval.approval_id] ?? "",
+          }),
+        },
       );
+      setConfirming(null);
+      const message =
+        decision === "approve"
+          ? `Approved ${money(approval.amount_inr)} — task is now ${task.status.replace(/_/g, " ")}.`
+          : `Rejected ${approval.approval_id} — no refund was executed.`;
+      setFlash(message);
+      toast.push(message, "success");
       await load();
+      onDecided?.();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -54,15 +78,23 @@ export default function Approvals() {
       title="Pending approvals"
       subtitle="High-value refunds stop at a LangGraph interrupt() and never execute without a reviewer decision."
       actions={
-        <button className="btn" onClick={() => void load()}>
-          Refresh
-        </button>
+        <>
+          <span className="muted small">{pending.length} waiting</span>
+          <button className="btn" onClick={() => void load()} disabled={loading}>
+            {loading ? <Spinner /> : "Refresh"}
+          </button>
+        </>
       }
     >
       <ErrorBanner message={error} />
       {flash && <Notice tone="success">{flash}</Notice>}
 
-      {pending.length === 0 && <Empty>No pending approvals.</Empty>}
+      {pending.length === 0 && !loading && (
+        <Empty>
+          Nothing is waiting for a decision. Send a high-value refund request from the first tab to
+          create one.
+        </Empty>
+      )}
 
       <div className="approval-list">
         {pending.map((approval) => (
@@ -70,17 +102,24 @@ export default function Approvals() {
             <header>
               <div>
                 <h3>{money(approval.amount_inr)}</h3>
-                <code className="small">{approval.approval_id}</code>
+                <span className="muted small">
+                  <code>{approval.approval_id}</code>
+                  <CopyButton value={approval.approval_id} label="Copy approval id" />
+                  requested{" "}
+                  <time dateTime={approval.requested_at} title={timestamp(approval.requested_at)}>
+                    {relativeTime(approval.requested_at)}
+                  </time>
+                </span>
               </div>
               <StatusPill status={approval.status} />
             </header>
             <p className="muted small">
-              user {approval.user_id} · case {approval.case_id} · task {approval.task_id} · requested{" "}
-              {timestamp(approval.requested_at)}
+              user {approval.user_id} · case {approval.case_id} · task {approval.task_id} ·{" "}
+              {approval.action_type.replace(/_/g, " ")}
             </p>
             <p>{approval.reason}</p>
             <details>
-              <summary>Context</summary>
+              <summary>Policy context</summary>
               <pre className="json">{JSON.stringify(approval.context, null, 2)}</pre>
             </details>
             <div className="inline-form">
@@ -90,21 +129,43 @@ export default function Approvals() {
                   setNotes((current) => ({ ...current, [approval.approval_id]: event.target.value }))
                 }
                 placeholder="Reviewer note (optional)"
+                aria-label="Reviewer note"
               />
-              <button
-                className="btn btn-approve"
-                disabled={busy === approval.approval_id}
-                onClick={() => void decide(approval, "approve")}
-              >
-                Approve
-              </button>
-              <button
-                className="btn btn-reject"
-                disabled={busy === approval.approval_id}
-                onClick={() => void decide(approval, "reject")}
-              >
-                Reject
-              </button>
+              {confirming === approval.approval_id ? (
+                <>
+                  <button
+                    className="btn btn-approve"
+                    disabled={busy === approval.approval_id}
+                    onClick={() => void decide(approval, "approve")}
+                  >
+                    {busy === approval.approval_id ? (
+                      <Spinner label="Executing…" />
+                    ) : (
+                      `Confirm ${money(approval.amount_inr)}`
+                    )}
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={busy === approval.approval_id}
+                    onClick={() => setConfirming(null)}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button className="btn btn-approve" onClick={() => setConfirming(approval.approval_id)}>
+                    Approve…
+                  </button>
+                  <button
+                    className="btn btn-reject"
+                    disabled={busy === approval.approval_id}
+                    onClick={() => void decide(approval, "reject")}
+                  >
+                    {busy === approval.approval_id ? <Spinner /> : "Reject"}
+                  </button>
+                </>
+              )}
             </div>
           </article>
         ))}

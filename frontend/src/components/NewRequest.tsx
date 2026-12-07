@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { api } from "../api";
 import type { TaskView } from "../types";
+import { useToast } from "../hooks/useToast";
 import TaskCard from "./TaskCard";
-import { Card, ErrorBanner, Labeled } from "./ui";
+import { Card, ErrorBanner, Labeled, Spinner } from "./ui";
 
 const EXAMPLES: { label: string; text: string }[] = [
   { label: "Technical", text: "The mobile app crashes every time I open the sync screen." },
@@ -16,31 +17,36 @@ const EXAMPLES: { label: string; text: string }[] = [
 
 const DEFAULT_MESSAGE = EXAMPLES[1].text;
 
-export default function NewRequest({ userId, caseId, onUserChange, onCaseChange }: {
+export default function NewRequest({ userId, caseId, task, onTask, onUserChange, onCaseChange }: {
   userId: string;
   caseId: string;
+  task: TaskView | null;
+  onTask: (task: TaskView | null) => void;
   onUserChange: (value: string) => void;
   onCaseChange: (value: string) => void;
 }) {
   const [message, setMessage] = useState(DEFAULT_MESSAGE);
-  const [task, setTask] = useState<TaskView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
+
+  const canSubmit = message.trim().length > 0 && userId.trim().length >= 3 && !busy;
 
   async function submit() {
-    if (!message.trim()) return;
+    if (!canSubmit) return;
     setBusy(true);
     setError(null);
     try {
       const created = await api<TaskView>("/tasks", {
         method: "POST",
         body: JSON.stringify({
-          user_id: userId,
+          user_id: userId.trim(),
           message: message.trim(),
           case_id: caseId.trim() || null,
         }),
       });
-      setTask(created);
+      onTask(created);
+      toast.push(`Task created — status ${created.status.replace(/_/g, " ")}.`, "success");
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -52,31 +58,41 @@ export default function NewRequest({ userId, caseId, onUserChange, onCaseChange 
     <div className="split">
       <Card>
         <div className="form">
-          <Labeled label="User id" hint="owner of the task and memory scope">
-            <input value={userId} onChange={(event) => onUserChange(event.target.value)} />
-          </Labeled>
-          <Labeled label="Case id" hint="optional — scopes case memory">
-            <input
-              value={caseId}
-              onChange={(event) => onCaseChange(event.target.value)}
-              placeholder="CASE-1042"
-            />
-          </Labeled>
+          <div className="row row-tight">
+            <Labeled label="User id" hint="owner of the task and memory scope">
+              <input value={userId} onChange={(event) => onUserChange(event.target.value)} />
+            </Labeled>
+            <Labeled label="Case id" hint="optional — scopes case memory">
+              <input
+                value={caseId}
+                onChange={(event) => onCaseChange(event.target.value)}
+                placeholder="CASE-1042"
+              />
+            </Labeled>
+          </div>
           <Labeled label="Request">
             <textarea
               rows={5}
               value={message}
               onChange={(event) => setMessage(event.target.value)}
+              placeholder="Describe the customer's problem or the action you want to take."
               onKeyDown={(event) => {
                 if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void submit();
               }}
             />
           </Labeled>
-          <div>
-            <button className="btn btn-primary" onClick={() => void submit()} disabled={busy}>
-              {busy ? "Routing…" : "Send to supervisor"}
+          <div className="form-actions">
+            <button className="btn btn-primary" onClick={() => void submit()} disabled={!canSubmit}>
+              {busy ? <Spinner label="Routing…" /> : "Send to supervisor"}
             </button>
-            <span className="muted small"> · ⌘/Ctrl + Enter</span>
+            <button
+              className="btn btn-quiet"
+              onClick={() => setMessage("")}
+              disabled={busy || !message}
+            >
+              Clear
+            </button>
+            <span className="muted small">⌘/Ctrl + Enter sends</span>
           </div>
         </div>
 
@@ -85,7 +101,12 @@ export default function NewRequest({ userId, caseId, onUserChange, onCaseChange 
         {task && (
           <>
             <hr />
-            <TaskCard task={task} onUpdate={setTask} />
+            <TaskCard task={task} onUpdate={(updated) => onTask(updated)} />
+            <div className="form-actions">
+              <button className="btn btn-quiet" onClick={() => onTask(null)}>
+                Start a new request
+              </button>
+            </div>
           </>
         )}
       </Card>
@@ -94,7 +115,11 @@ export default function NewRequest({ userId, caseId, onUserChange, onCaseChange 
         <ul className="examples">
           {EXAMPLES.map((example) => (
             <li key={example.label}>
-              <button className="example" onClick={() => setMessage(example.text)}>
+              <button
+                className="example"
+                onClick={() => setMessage(example.text)}
+                title="Use this prompt"
+              >
                 <span className="example-label">{example.label}</span>
                 <span className="example-text">{example.text}</span>
               </button>

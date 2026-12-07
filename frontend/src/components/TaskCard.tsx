@@ -1,7 +1,18 @@
 import { useState } from "react";
 import { api } from "../api";
 import type { TaskView } from "../types";
-import { ErrorBanner, Metric, Notice, StatusPill, money, timestamp } from "./ui";
+import { useToast } from "../hooks/useToast";
+import {
+  CopyButton,
+  ErrorBanner,
+  Metric,
+  Notice,
+  Spinner,
+  StatusPill,
+  money,
+  relativeTime,
+  timestamp,
+} from "./ui";
 
 function Json({ value }: { value: unknown }) {
   return <pre className="json">{JSON.stringify(value, null, 2)}</pre>;
@@ -11,13 +22,19 @@ export default function TaskCard({ task, onUpdate }: {
   task: TaskView;
   onUpdate?: (task: TaskView) => void;
 }) {
+  const toast = useToast();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [answer, setAnswer] = useState("");
   const [continuing, setContinuing] = useState(false);
+  const [history, setHistory] = useState<Record<string, unknown> | null>(null);
+  const [historyBusy, setHistoryBusy] = useState(false);
 
   const approval = task.approval;
+  const needsApproval = approval?.status === "pending";
+  const needsAnswer = task.status === "waiting_for_clarification";
 
   async function decide(decision: "approve" | "reject") {
     if (!approval) return;
@@ -28,6 +45,14 @@ export default function TaskCard({ task, onUpdate }: {
         method: "POST",
         body: JSON.stringify({ decision, decided_by: "console-reviewer", note }),
       });
+      setConfirming(false);
+      setNote("");
+      toast.push(
+        decision === "approve"
+          ? `Approved ${money(approval.amount_inr)} — workflow resumed.`
+          : "Refund rejected; nothing was executed.",
+        "success",
+      );
       onUpdate?.(updated);
     } catch (err) {
       setError((err as Error).message);
@@ -46,6 +71,7 @@ export default function TaskCard({ task, onUpdate }: {
         body: JSON.stringify({ message: answer.trim(), user_id: task.user_id }),
       });
       setAnswer("");
+      toast.push("Clarification sent.", "success");
       onUpdate?.(updated);
     } catch (err) {
       setError((err as Error).message);
@@ -54,13 +80,32 @@ export default function TaskCard({ task, onUpdate }: {
     }
   }
 
+  async function loadHistory() {
+    if (history) {
+      setHistory(null);
+      return;
+    }
+    setHistoryBusy(true);
+    try {
+      setHistory(await api<Record<string, unknown>>(`/tasks/${task.task_id}/history`));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setHistoryBusy(false);
+    }
+  }
+
   return (
     <div className="task">
       <div className="task-top">
         <StatusPill status={task.status} />
         <code className="task-id">{task.task_id}</code>
+        <CopyButton value={task.task_id} label="Copy task id" />
         <span className="muted small">
-          user {task.user_id} · case {task.case_id} · provider {task.provider}
+          user {task.user_id} · case {task.case_id} · provider {task.provider} ·{" "}
+          <time dateTime={task.created_at} title={timestamp(task.created_at)}>
+            {relativeTime(task.created_at)}
+          </time>
         </span>
       </div>
 
@@ -80,7 +125,7 @@ export default function TaskCard({ task, onUpdate }: {
         </div>
       )}
 
-      {task.clarification_question && (
+      {needsAnswer && task.clarification_question && (
         <Notice tone="info">
           <strong>Clarification needed.</strong> {task.clarification_question}
           <div className="inline-form">
@@ -88,45 +133,93 @@ export default function TaskCard({ task, onUpdate }: {
               value={answer}
               onChange={(event) => setAnswer(event.target.value)}
               placeholder="Your clarification"
+              aria-label="Your clarification"
               onKeyDown={(event) => {
                 if (event.key === "Enter") void continueTask();
               }}
             />
-            <button className="btn btn-primary" onClick={() => void continueTask()} disabled={continuing}>
-              {continuing ? "Resuming…" : "Continue"}
+            <button
+              className="btn btn-primary"
+              onClick={() => void continueTask()}
+              disabled={continuing || !answer.trim()}
+            >
+              {continuing ? <Spinner label="Resuming…" /> : "Continue"}
             </button>
           </div>
         </Notice>
       )}
 
-      {approval && approval.status === "pending" && (
+      {needsApproval && approval && (
         <Notice tone="warn">
-          <strong>Human approval required</strong> for {money(approval.amount_inr)} ({approval.action_type}).
+          <strong>Human approval required</strong> for {money(approval.amount_inr)} (
+          {approval.action_type.replace(/_/g, " ")}).
           <p className="muted">{approval.reason}</p>
           <p className="muted small">
-            approval <code>{approval.approval_id}</code> · requested {timestamp(approval.requested_at)}
+            approval <code>{approval.approval_id}</code> · requested {relativeTime(approval.requested_at)}
           </p>
           <div className="inline-form">
             <input
               value={note}
               onChange={(event) => setNote(event.target.value)}
               placeholder="Reviewer note (optional)"
+              aria-label="Reviewer note"
             />
-            <button className="btn btn-approve" onClick={() => void decide("approve")} disabled={busy !== null}>
-              {busy === "approve" ? "Approving…" : "Approve & execute"}
-            </button>
-            <button className="btn btn-reject" onClick={() => void decide("reject")} disabled={busy !== null}>
-              {busy === "reject" ? "Rejecting…" : "Reject"}
-            </button>
+            {confirming ? (
+              <>
+                <button
+                  className="btn btn-approve"
+                  onClick={() => void decide("approve")}
+                  disabled={busy !== null}
+                >
+                  {busy === "approve" ? <Spinner label="Executing…" /> : `Confirm ${money(approval.amount_inr)} refund`}
+                </button>
+                <button className="btn" onClick={() => setConfirming(false)} disabled={busy !== null}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <>
+                <button className="btn btn-approve" onClick={() => setConfirming(true)} disabled={busy !== null}>
+                  Approve…
+                </button>
+                <button className="btn btn-reject" onClick={() => void decide("reject")} disabled={busy !== null}>
+                  {busy === "reject" ? <Spinner label="Rejecting…" /> : "Reject"}
+                </button>
+              </>
+            )}
           </div>
+          {confirming && (
+            <p className="small muted">
+              Approving executes the refund in the synthetic sandbox and resumes the graph.
+            </p>
+          )}
         </Notice>
       )}
 
       {approval && approval.status !== "pending" && (
         <p className="muted small">
-          Approval <code>{approval.approval_id}</code> {approval.status} by {approval.decided_by ?? "—"}
+          Approval <code>{approval.approval_id}</code> {approval.status} by{" "}
+          {approval.decided_by ?? "—"}
           {approval.decision_note ? ` — ${approval.decision_note}` : ""}
         </p>
+      )}
+
+      {task.execution_log.length > 0 && (
+        <details open={task.execution_log.length <= 6}>
+          <summary>Execution log ({task.execution_log.length} steps)</summary>
+          <ol className="timeline">
+            {task.execution_log.map((entry, index) => (
+              <li key={index}>
+                <span className="timeline-step">{String(entry.step ?? index + 1)}</span>
+                <div>
+                  <span className="timeline-actor">{String(entry.actor ?? "system")}</span>
+                  <span className="timeline-action">{String(entry.action ?? "")}</span>
+                  {entry.detail ? <span className="timeline-detail">{String(entry.detail)}</span> : null}
+                </div>
+              </li>
+            ))}
+          </ol>
+        </details>
       )}
 
       {task.worker_results.length > 0 && (
@@ -136,26 +229,20 @@ export default function TaskCard({ task, onUpdate }: {
         </details>
       )}
 
-      {task.execution_log.length > 0 && (
-        <details>
-          <summary>Execution log ({task.execution_log.length})</summary>
-          <ol className="log">
-            {task.execution_log.map((entry, index) => (
-              <li key={index}>
-                <code>{String(entry.step ?? "?")}</code> <strong>{String(entry.actor ?? "")}</strong>{" "}
-                {String(entry.action ?? "")}: {String(entry.detail ?? "")}
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
-
       {task.memory_used.length > 0 && (
         <details>
           <summary>Memory used ({task.memory_used.length})</summary>
           <Json value={task.memory_used} />
         </details>
       )}
+
+      <details>
+        <summary onClick={(event) => { event.preventDefault(); void loadHistory(); }}>
+          {history ? "Hide task history" : "Task history (events, route history)"}
+          {historyBusy ? " …" : ""}
+        </summary>
+        {history && <Json value={history} />}
+      </details>
     </div>
   );
 }

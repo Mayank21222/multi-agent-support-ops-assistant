@@ -32,6 +32,9 @@ from ..schemas import (
 
 logger = get_logger(__name__)
 
+# Largest evaluation a single serverless request may run (see the guard below).
+SERVERLESS_EVAL_LIMIT = 5
+
 
 class ContinueTaskRequest(BaseModel):
     message: str = Field(min_length=1, max_length=20000)
@@ -306,6 +309,19 @@ def create_app(
         payload: EvaluationRequest, rt: Runtime = Depends(get_runtime)
     ) -> EvaluationSummary:
         from ..evaluation.runner import run_evaluation
+
+        # A full suite issues ~41 model calls and takes minutes. Serverless
+        # platforms cap a request at tens of seconds, so fail clearly instead of
+        # being killed mid-run with an opaque 504.
+        if rt.settings.serverless and (payload.limit is None or payload.limit > SERVERLESS_EVAL_LIMIT):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "This deployment is serverless, where a request cannot run the full suite. "
+                    f"Pass limit<={SERVERLESS_EVAL_LIMIT} here, or run the full evaluation from "
+                    "the CLI: `python -m support_ops.evaluation.runner --provider <name>`."
+                ),
+            )
 
         provider = (
             rt.settings.llm_provider if payload.provider == "current" else payload.provider

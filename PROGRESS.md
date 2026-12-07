@@ -184,6 +184,39 @@ the live health badge.
 the hosted demo resets on a cold start. Docker/Render with a persistent volume
 remain the durable path.
 
+## 2026-12-07 — Milestone 10: UI/UX pass and bug fixes
+
+Reviewed the deployed console and API for real defects, then fixed them:
+
+- **Evaluation could never finish on Vercel.** A full run is ~41 model calls and
+  exceeds the function timeout, so the button died with an opaque 504. The API
+  now reports `serverless` in `/health`, refuses runs above 5 tasks with a `400`
+  that quotes the CLI command, and the console caps the limit and explains why.
+- **Request state was lost on tab change.** The active task now lives in the app
+  shell, so switching to Approvals and back keeps the result.
+- **A stray process served a stale module** (health without the new field)
+  during verification; killed and restarted, then re-checked `/health`.
+- **Approving executed a refund on one click.** The console now asks for an
+  explicit confirmation showing the amount; reject stays single-click.
+- **Duplicate enqueue was reported as success.** The Jobs tab reads the API's
+  `created` flag and says how many jobs already existed.
+- **`OPTIONS` preflight was rejected by API-key auth** when keys were enabled.
+  Fixed in the earlier milestone; the console now also skips preflight on GET.
+- **Validation errors were unreadable** (`422` bodies were dumped as JSON). The
+  client formats Pydantic `loc`/`msg` pairs into one line.
+- **Silent or truncated failures.** Requests now time out with a clear message,
+  toasts confirm every action, and clipboard failures are reported.
+- **UX:** hash-based tab links (refresh keeps the tab), arrow-key tab
+  navigation, approval count badge, task/approval id copy, task history viewer,
+  execution-log timeline, task filters, memory scope summary with scoped delete,
+  job status filter, spinners, empty states, favicon, and mobile refinements.
+
+**Verified:** `npm run build` (tsc + vite) passes; `78 passed, 2 skipped`. On the
+deployed instance `/api/health` reports `serverless: true`, a full evaluation
+returns `400` with the CLI guidance, a 2-task run returns `200` with real
+metrics, and the console renders the ephemeral storage badge and the capped
+limit in a headless browser.
+
 ## Known issues and honest limitations
 
 - Optional API-key auth exists (`API_KEY` / `API_KEYS`); no RBAC and approval is single-reviewer.

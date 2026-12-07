@@ -3,13 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#0f1420" />
     <meta
       name="description"
       content="Reviewer console for a multi-agent support and operations assistant: routing, human approvals, memory and a durable job queue."
     />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Multi-Agent Support &amp; Operations Assistant</title>
   </head>
   <body>
+    <noscript>
+      <p style="font-family: system-ui, sans-serif; padding: 24px">
+        This console needs JavaScript. The API itself is documented at <code>/api/docs</code>.
+      </p>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

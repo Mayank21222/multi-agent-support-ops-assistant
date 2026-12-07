@@ -1,77 +1,106 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import type { MemoryFact } from "../types";
-import { Card, Empty, ErrorBanner, Labeled, Notice, timestamp } from "./ui";
+import { useToast } from "../hooks/useToast";
+import {
+  Card,
+  Empty,
+  ErrorBanner,
+  Labeled,
+  Spinner,
+  relativeTime,
+} from "./ui";
 
-export default function Memory({ defaultUserId }: { defaultUserId: string }) {
-  const [userId, setUserId] = useState(defaultUserId);
+export default function Memory({ userId, onUserChange }: {
+  userId: string;
+  onUserChange: (value: string) => void;
+}) {
   const [allScopes, setAllScopes] = useState(true);
   const [facts, setFacts] = useState<MemoryFact[]>([]);
   const [key, setKey] = useState("contact_preference");
   const [value, setValue] = useState("email");
   const [caseId, setCaseId] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<"save" | "clear-user" | "clear-case" | null>(null);
+  const [confirming, setConfirming] = useState<"clear-user" | "clear-case" | null>(null);
+  const toast = useToast();
 
   const load = useCallback(async () => {
+    if (userId.trim().length < 1) return;
+    setLoading(true);
     try {
       setFacts(
         await api<MemoryFact[]>(
-          `/memory/${encodeURIComponent(userId)}?all_scopes=${allScopes ? "true" : "false"}`,
+          `/memory/${encodeURIComponent(userId.trim())}?all_scopes=${allScopes ? "true" : "false"}`,
         ),
       );
       setError(null);
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setLoading(false);
     }
   }, [userId, allScopes]);
 
   useEffect(() => {
-    void load();
+    const timer = window.setTimeout(() => void load(), 250);
+    return () => window.clearTimeout(timer);
   }, [load]);
 
   async function save() {
+    setBusy("save");
     setError(null);
-    setFlash(null);
     try {
-      await api<MemoryFact>(`/memory/${encodeURIComponent(userId)}`, {
+      await api<MemoryFact>(`/memory/${encodeURIComponent(userId.trim())}`, {
         method: "POST",
-        body: JSON.stringify({ key, value, case_id: caseId.trim() || null }),
+        body: JSON.stringify({ key: key.trim(), value: value.trim(), case_id: caseId.trim() || null }),
       });
-      setFlash("Fact saved.");
+      toast.push(`Saved "${key}" for ${userId}.`, "success");
       await load();
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setBusy(null);
     }
   }
 
-  async function clear() {
+  async function clear(scope: "clear-user" | "clear-case") {
+    setBusy(scope);
     setError(null);
-    setFlash(null);
     try {
-      const result = await api<{ deleted: number }>(`/memory/${encodeURIComponent(userId)}`, {
-        method: "DELETE",
-      });
-      setFlash(`Deleted ${result.deleted} facts.`);
+      const query = scope === "clear-case" && caseId.trim() ? `?case_id=${encodeURIComponent(caseId.trim())}` : "";
+      const result = await api<{ deleted: number }>(
+        `/memory/${encodeURIComponent(userId.trim())}${query}`,
+        { method: "DELETE" },
+      );
+      toast.push(`Deleted ${result.deleted} fact${result.deleted === 1 ? "" : "s"}.`, "success");
+      setConfirming(null);
       await load();
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setBusy(null);
     }
   }
+
+  const userFacts = facts.filter((fact) => fact.case_id === null);
+  const caseFacts = facts.filter((fact) => fact.case_id !== null);
+  const canSave = key.trim().length > 0 && value.trim().length > 0 && userId.trim().length >= 3;
 
   return (
     <Card
       title="Persistent memory"
       subtitle="SQLite is authoritative. Case-scoped facts are never returned to another case."
       actions={
-        <button className="btn" onClick={() => void load()}>
-          Refresh
+        <button className="btn" onClick={() => void load()} disabled={loading}>
+          {loading ? <Spinner /> : "Refresh"}
         </button>
       }
     >
       <div className="row">
-        <Labeled label="User id">
-          <input value={userId} onChange={(event) => setUserId(event.target.value)} />
+        <Labeled label="User id" hint="3+ characters">
+          <input value={userId} onChange={(event) => onUserChange(event.target.value)} />
         </Labeled>
         <label className="checkbox">
           <input
@@ -84,40 +113,48 @@ export default function Memory({ defaultUserId }: { defaultUserId: string }) {
       </div>
 
       <ErrorBanner message={error} />
-      {flash && <Notice tone="success">{flash}</Notice>}
 
       {facts.length === 0 ? (
-        <Empty>No memory for this user.</Empty>
+        <Empty>
+          No memory for this user. Facts are written automatically by the memory worker when a
+          request says something durable, or manually below.
+        </Empty>
       ) : (
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Key</th>
-              <th>Value</th>
-              <th>Scope</th>
-              <th>Category</th>
-              <th>Updated</th>
-            </tr>
-          </thead>
-          <tbody>
-            {facts.map((fact) => (
-              <tr key={fact.fact_id}>
-                <td>
-                  <code>{fact.key}</code>
-                </td>
-                <td>{fact.value}</td>
-                <td>{fact.case_id ?? "user"}</td>
-                <td>{fact.category}</td>
-                <td>{timestamp(fact.updated_at)}</td>
+        <>
+          <div className="memory-summary muted small">
+            {facts.length} fact{facts.length === 1 ? "" : "s"} · {userFacts.length} at user scope ·{" "}
+            {caseFacts.length} at case scope
+          </div>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Key</th>
+                <th>Value</th>
+                <th>Scope</th>
+                <th>Category</th>
+                <th>Updated</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {facts.map((fact) => (
+                <tr key={fact.fact_id}>
+                  <td>
+                    <code>{fact.key}</code>
+                  </td>
+                  <td>{fact.value}</td>
+                  <td>{fact.case_id ?? "user"}</td>
+                  <td>{fact.category}</td>
+                  <td title={fact.updated_at}>{relativeTime(fact.updated_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
       )}
 
       <hr />
       <div className="row">
-        <Labeled label="Key">
+        <Labeled label="Key" hint="letters, digits, _ . -">
           <input value={key} onChange={(event) => setKey(event.target.value)} />
         </Labeled>
         <Labeled label="Value">
@@ -126,14 +163,52 @@ export default function Memory({ defaultUserId }: { defaultUserId: string }) {
         <Labeled label="Case id" hint="blank = user scope">
           <input value={caseId} onChange={(event) => setCaseId(event.target.value)} />
         </Labeled>
+        <button className="btn btn-primary" onClick={() => void save()} disabled={!canSave || busy !== null}>
+          {busy === "save" ? <Spinner label="Saving…" /> : "Save fact"}
+        </button>
       </div>
-      <div className="row">
-        <button className="btn btn-primary" onClick={() => void save()}>
-          Save fact
-        </button>
-        <button className="btn btn-reject" onClick={() => void clear()}>
-          Delete all memory for this user
-        </button>
+
+      <div className="danger-zone">
+        <div>
+          <strong className="small">Delete memory</strong>
+          <p className="muted small">
+            Case-scoped delete uses the case id above ({caseId.trim() || "not set"}).
+          </p>
+        </div>
+        <div className="inline-form">
+          {confirming === "clear-case" ? (
+            <>
+              <button className="btn btn-reject" onClick={() => void clear("clear-case")} disabled={busy !== null || !caseId.trim()}>
+                {busy === "clear-case" ? <Spinner /> : `Confirm delete case ${caseId.trim()}`}
+              </button>
+              <button className="btn" onClick={() => setConfirming(null)}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button
+              className="btn"
+              onClick={() => setConfirming("clear-case")}
+              disabled={!caseId.trim() || busy !== null}
+            >
+              Delete case facts
+            </button>
+          )}
+          {confirming === "clear-user" ? (
+            <>
+              <button className="btn btn-reject" onClick={() => void clear("clear-user")} disabled={busy !== null}>
+                {busy === "clear-user" ? <Spinner /> : `Confirm delete all for ${userId}`}
+              </button>
+              <button className="btn" onClick={() => setConfirming(null)}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button className="btn" onClick={() => setConfirming("clear-user")} disabled={busy !== null}>
+              Delete all for this user
+            </button>
+          )}
+        </div>
       </div>
     </Card>
   );

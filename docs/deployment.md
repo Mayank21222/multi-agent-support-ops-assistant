@@ -90,6 +90,9 @@ curl https://<your-app>.vercel.app/api/health
   survives while an instance stays warm and is lost on a cold start.
 - The queue worker thread is disabled; `POST /jobs/run-due` processes due jobs
   synchronously.
+- `POST /evaluate` refuses a full 41-task run because it cannot finish inside
+  the function timeout. The API returns `400` with the CLI command, and the
+  console caps the limit at 5 tasks (`/health` reports `serverless: true`).
 - A request that creates a task and a later request that lists tasks can land on
   different instances. The console is a demo of the workflow, not a durable
   store.

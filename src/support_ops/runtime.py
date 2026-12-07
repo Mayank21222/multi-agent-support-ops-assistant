@@ -538,4 +538,5 @@ class Runtime:
             "checkpointer": self.settings.checkpoint_backend,
             "queue_backend": self.settings.queue_backend,
             "queue_pending": counts.get("pending", 0) + counts.get("running", 0),
+            "serverless": self.settings.serverless,
         }

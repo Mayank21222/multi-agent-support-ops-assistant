@@ -1,11 +1,31 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { TaskRecord, TaskView } from "../types";
 import TaskCard from "./TaskCard";
-import { Card, Empty, ErrorBanner, StatusPill, timestamp } from "./ui";
+import {
+  Card,
+  Empty,
+  ErrorBanner,
+  Spinner,
+  StatusPill,
+  relativeTime,
+  timestamp,
+} from "./ui";
 
-export default function Tasks() {
+const STATUSES = [
+  "all",
+  "completed",
+  "waiting_for_approval",
+  "waiting_for_clarification",
+  "out_of_scope",
+  "rejected",
+  "failed",
+] as const;
+
+export default function Tasks({ onOpenTask }: { onOpenTask?: (task: TaskView) => void }) {
   const [limit, setLimit] = useState(25);
+  const [status, setStatus] = useState<(typeof STATUSES)[number]>("all");
+  const [query, setQuery] = useState("");
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TaskView | null>(null);
@@ -28,6 +48,19 @@ export default function Tasks() {
     void load(limit);
   }, [load, limit]);
 
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return tasks.filter((task) => {
+      if (status !== "all" && task.status !== status) return false;
+      if (!needle) return true;
+      return (
+        task.request.toLowerCase().includes(needle) ||
+        task.task_id.toLowerCase().includes(needle) ||
+        task.user_id.toLowerCase().includes(needle)
+      );
+    });
+  }, [tasks, status, query]);
+
   async function open(task: TaskRecord) {
     if (openId === task.task_id) {
       setOpenId(null);
@@ -49,7 +82,21 @@ export default function Tasks() {
       subtitle="Every routing decision, tool call and approval is persisted with the task."
       actions={
         <>
-          <select value={limit} onChange={(event) => setLimit(Number(event.target.value))}>
+          <input
+            className="filter"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Filter by text, id or user"
+            aria-label="Filter tasks"
+          />
+          <select value={status} onChange={(event) => setStatus(event.target.value as typeof status)} aria-label="Filter by status">
+            {STATUSES.map((value) => (
+              <option key={value} value={value}>
+                {value === "all" ? "all statuses" : value.replace(/_/g, " ")}
+              </option>
+            ))}
+          </select>
+          <select value={limit} onChange={(event) => setLimit(Number(event.target.value))} aria-label="Rows">
             {[10, 25, 50, 100].map((value) => (
               <option key={value} value={value}>
                 {value} rows
@@ -57,37 +104,62 @@ export default function Tasks() {
             ))}
           </select>
           <button className="btn" onClick={() => void load(limit)} disabled={loading}>
-            {loading ? "Loading…" : "Refresh"}
+            {loading ? <Spinner /> : "Refresh"}
           </button>
         </>
       }
     >
       <ErrorBanner message={error} />
-      {tasks.length === 0 && !loading && <Empty>No tasks yet. Send a request from the first tab.</Empty>}
+      {tasks.length === 0 && !loading && (
+        <Empty>No tasks yet. Send a request from the first tab.</Empty>
+      )}
+      {tasks.length > 0 && visible.length === 0 && (
+        <Empty>No task matches this filter.</Empty>
+      )}
 
       <ul className="task-list">
-        {tasks.map((task) => (
+        {visible.map((task) => (
           <li key={task.task_id}>
-            <button className="task-row" onClick={() => void open(task)}>
+            <button
+              className={`task-row ${openId === task.task_id ? "task-row-open" : ""}`}
+              onClick={() => void open(task)}
+              aria-expanded={openId === task.task_id}
+            >
               <StatusPill status={task.status} />
               <span className="task-request">{task.request}</span>
-              <span className="muted small">
-                {task.user_id} · {task.provider} · {timestamp(task.created_at)}
+              <span className="muted small task-meta">
+                {task.user_id} · {task.provider} ·{" "}
+                <time dateTime={task.created_at} title={timestamp(task.created_at)}>
+                  {relativeTime(task.created_at)}
+                </time>
               </span>
-              <span className="chevron">{openId === task.task_id ? "▾" : "▸"}</span>
+              <span className="chevron" aria-hidden>
+                {openId === task.task_id ? "▾" : "▸"}
+              </span>
             </button>
             {openId === task.task_id && (
               <div className="task-detail">
                 {detail ? (
-                  <TaskCard
-                    task={detail}
-                    onUpdate={(updated) => {
-                      setDetail(updated);
-                      void load(limit);
-                    }}
-                  />
+                  <>
+                    <TaskCard
+                      task={detail}
+                      onUpdate={(updated) => {
+                        setDetail(updated);
+                        void load(limit);
+                      }}
+                    />
+                    {onOpenTask && (
+                      <div className="form-actions">
+                        <button className="btn btn-quiet" onClick={() => onOpenTask(detail)}>
+                          Open in request tab
+                        </button>
+                      </div>
+                    )}
+                  </>
                 ) : (
-                  <p className="muted">Loading details…</p>
+                  <p className="muted">
+                    <Spinner label="Loading details…" />
+                  </p>
                 )}
               </div>
             )}

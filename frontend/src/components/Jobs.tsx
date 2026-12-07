@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import type { Job } from "../types";
-import { Card, Empty, ErrorBanner, Notice, StatusPill, timestamp } from "./ui";
+import { useToast } from "../hooks/useToast";
+import {
+  Card,
+  Empty,
+  ErrorBanner,
+  Spinner,
+  StatusPill,
+  relativeTime,
+  timestamp,
+} from "./ui";
 
 const DEMO_JOBS: { idempotency_key: string; job_type: string }[] = [
   { idempotency_key: "console:success", job_type: "demo_success" },
@@ -9,18 +18,25 @@ const DEMO_JOBS: { idempotency_key: string; job_type: string }[] = [
   { idempotency_key: "console:dead", job_type: "demo_permanent_failure" },
 ];
 
+const STATUSES = ["all", "pending", "running", "succeeded", "failed", "dead_letter"] as const;
+
 export default function Jobs() {
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [status, setStatus] = useState<(typeof STATUSES)[number]>("all");
   const [error, setError] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"enqueue" | "run" | null>(null);
+  const [loading, setLoading] = useState(false);
+  const toast = useToast();
 
   const load = useCallback(async () => {
+    setLoading(true);
     try {
       setJobs(await api<Job[]>("/jobs?include_history=true&limit=50"));
       setError(null);
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -29,39 +45,51 @@ export default function Jobs() {
   }, [load]);
 
   async function enqueue() {
-    setBusy(true);
+    setBusy("enqueue");
     setError(null);
-    setFlash(null);
     try {
+      let created = 0;
       for (const job of DEMO_JOBS) {
-        await api("/jobs", {
+        const result = await api<{ created: boolean }>("/jobs", {
           method: "POST",
           body: JSON.stringify({ ...job, payload: {} }),
         });
+        if (result.created) created += 1;
       }
-      setFlash("Enqueued three demo jobs (duplicate keys return the existing job).");
+      const message =
+        created === DEMO_JOBS.length
+          ? `Enqueued ${created} demo jobs.`
+          : `Added ${created} new job${created === 1 ? "" : "s"}; ${DEMO_JOBS.length - created} already existed (idempotency keys are fixed).`;
+      toast.push(message, created > 0 ? "success" : "info");
       await load();
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   async function runDue() {
-    setBusy(true);
+    setBusy("run");
     setError(null);
-    setFlash(null);
     try {
       const result = await api<{ processed: number }>("/jobs/run-due", { method: "POST" });
-      setFlash(`Processed ${result.processed} due job runs.`);
+      toast.push(
+        result.processed === 0
+          ? "No jobs are due yet — retries use exponential backoff."
+          : `Processed ${result.processed} due job run${result.processed === 1 ? "" : "s"}.`,
+        "success",
+      );
       await load();
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
+
+  const visible = status === "all" ? jobs : jobs.filter((job) => job.status === status);
+  const pending = jobs.filter((job) => job.status === "pending" || job.status === "running").length;
 
   return (
     <Card
@@ -69,23 +97,47 @@ export default function Jobs() {
       subtitle="Idempotency keys, exponential retries, attempt history and dead-lettering. The demo handlers fail on purpose."
       actions={
         <>
-          <button className="btn" onClick={() => void enqueue()} disabled={busy}>
-            Enqueue demo jobs
+          <span className="muted small">{pending} active</span>
+          <button className="btn" onClick={() => void enqueue()} disabled={busy !== null}>
+            {busy === "enqueue" ? <Spinner /> : "Enqueue demo jobs"}
           </button>
-          <button className="btn" onClick={() => void runDue()} disabled={busy}>
-            Run due jobs
+          <button className="btn btn-primary" onClick={() => void runDue()} disabled={busy !== null}>
+            {busy === "run" ? <Spinner /> : "Run due jobs"}
           </button>
-          <button className="btn" onClick={() => void load()}>
-            Refresh
+          <button className="btn" onClick={() => void load()} disabled={loading}>
+            {loading ? <Spinner /> : "Refresh"}
           </button>
         </>
       }
     >
       <ErrorBanner message={error} />
-      {flash && <Notice tone="success">{flash}</Notice>}
 
-      {jobs.length === 0 ? (
-        <Empty>No jobs yet.</Empty>
+      {jobs.length > 0 && (
+        <div className="row">
+          <select
+            value={status}
+            onChange={(event) => setStatus(event.target.value as typeof status)}
+            aria-label="Filter jobs by status"
+          >
+            {STATUSES.map((value) => (
+              <option key={value} value={value}>
+                {value === "all" ? "all statuses" : value.replace(/_/g, " ")}
+              </option>
+            ))}
+          </select>
+          <span className="muted small">
+            {visible.length} of {jobs.length} jobs
+          </span>
+        </div>
+      )}
+
+      {jobs.length === 0 && !loading ? (
+        <Empty>
+          No jobs yet. “Enqueue demo jobs” adds one that succeeds, one that retries, and one that
+          dead-letters.
+        </Empty>
+      ) : visible.length === 0 ? (
+        <Empty>No job with this status.</Empty>
       ) : (
         <>
           <table className="table">
@@ -99,7 +151,7 @@ export default function Jobs() {
               </tr>
             </thead>
             <tbody>
-              {jobs.map((job) => (
+              {visible.map((job) => (
                 <tr key={job.job_id}>
                   <td>
                     <code>{job.job_type}</code>
@@ -110,14 +162,14 @@ export default function Jobs() {
                   <td>
                     {job.attempts} / {job.max_attempts}
                   </td>
-                  <td>{timestamp(job.next_run_at)}</td>
+                  <td title={timestamp(job.next_run_at)}>{relativeTime(job.next_run_at)}</td>
                   <td className="muted small">{job.last_error ?? "—"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
 
-          {jobs
+          {visible
             .filter((job) => job.attempts_history.length > 0)
             .map((job) => (
               <details key={job.job_id}>

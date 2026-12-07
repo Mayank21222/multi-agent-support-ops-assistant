@@ -32,6 +32,7 @@ os.environ.setdefault("CHECKPOINT_PATH", str(_state_dir / "checkpoints.db"))
 os.environ.setdefault("REPORTS_PATH", str(_state_dir / "reports"))
 os.environ.setdefault("QUEUE_START_WORKER", "false")
 os.environ.setdefault("LOG_JSON", "false")
+os.environ.setdefault("SERVERLESS", "true")
 
 from support_ops.api.app import create_app  # noqa: E402  (env must be set first)
 

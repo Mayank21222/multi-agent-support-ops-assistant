@@ -2,6 +2,10 @@
 // console only renders responses and forwards reviewer decisions.
 
 const BASE = (import.meta.env.VITE_API_BASE ?? "/api").replace(/\/$/, "");
+const API_KEY = import.meta.env.VITE_API_KEY as string | undefined;
+const DEFAULT_TIMEOUT_MS = 130_000;
+
+export const API_BASE = BASE;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -12,38 +16,73 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+function describeDetail(detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  // FastAPI validation errors are a list of {loc, msg, type}.
+  if (Array.isArray(detail)) {
+    const parts = detail
+      .map((item) => {
+        if (!item || typeof item !== "object") return null;
+        const entry = item as { loc?: unknown[]; msg?: string };
+        const field = Array.isArray(entry.loc) ? entry.loc.filter((part) => part !== "body").join(".") : "";
+        return entry.msg ? `${field ? `${field}: ` : ""}${entry.msg}` : null;
+      })
+      .filter(Boolean);
+    if (parts.length > 0) return parts.join("; ");
+  }
+  try {
+    return JSON.stringify(detail);
+  } catch {
+    return String(detail);
+  }
+}
+
+export async function api<T>(
+  path: string,
+  init?: RequestInit & { timeoutMs?: number },
+): Promise<T> {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, ...rest } = init ?? {};
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...((init?.headers as Record<string, string>) ?? {}),
+    Accept: "application/json",
+    ...((rest.headers as Record<string, string>) ?? {}),
   };
-  const apiKey = import.meta.env.VITE_API_KEY;
-  if (apiKey) {
-    headers["X-API-Key"] = apiKey;
+  // Only declare a JSON body when there is one, so GET requests stay simple
+  // requests and skip the browser's CORS preflight.
+  if (rest.body !== undefined && headers["Content-Type"] === undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (API_KEY) {
+    headers["X-API-Key"] = API_KEY;
   }
 
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
-    response = await fetch(`${BASE}${path}`, { ...init, headers });
+    response = await fetch(`${BASE}${path}`, { ...rest, headers, signal: controller.signal });
   } catch (error) {
+    if ((error as Error).name === "AbortError") {
+      throw new ApiError(0, `The API did not answer within ${Math.round(timeoutMs / 1000)}s.`);
+    }
     throw new ApiError(0, `Cannot reach the API: ${(error as Error).message}`);
+  } finally {
+    window.clearTimeout(timer);
   }
 
   if (!response.ok) {
-    let detail = response.statusText;
+    let detail: unknown = response.statusText;
     try {
       const body = await response.json();
-      detail = typeof body?.detail === "string" ? body.detail : JSON.stringify(body?.detail ?? body);
+      detail = body?.detail ?? body;
     } catch {
-      // Non-JSON error body: keep the status text.
+      // Non-JSON error body (proxy or platform error): keep the status text.
     }
-    throw new ApiError(response.status, `${response.status}: ${detail}`);
+    throw new ApiError(response.status, `${response.status}: ${describeDetail(detail)}`);
   }
 
-  if (response.status === 204 || response.headers.get("content-length") === "0") {
+  if (response.status === 204) {
     return undefined as T;
   }
-  return (await response.json()) as T;
+  const text = await response.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
-
-export const API_BASE = BASE;

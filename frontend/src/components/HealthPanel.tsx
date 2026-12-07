@@ -9,7 +9,9 @@ export default function HealthPanel({ health, error, loading }: {
   return (
     <aside className="sidebar">
       <div className="brand">
-        <span className="brand-mark">🛟</span>
+        <span className="brand-mark" aria-hidden>
+          🛟
+        </span>
         <div>
           <strong>Support Ops</strong>
           <small>LangGraph console</small>
@@ -21,7 +23,7 @@ export default function HealthPanel({ health, error, loading }: {
       {health && (
         <>
           <div className={`status status-${health.status === "ok" ? "ok" : "bad"}`}>
-            <span className="dot" />
+            <span className="dot" aria-hidden />
             API {health.status}
           </div>
           <dl className="facts">
@@ -47,12 +49,27 @@ export default function HealthPanel({ health, error, loading }: {
               </dd>
             </div>
             <div>
+              <dt>Storage</dt>
+              <dd>
+                {health.serverless ? (
+                  <span className="pill pill-waiting-for-approval" title="Serverless instance storage">
+                    ephemeral
+                  </span>
+                ) : (
+                  "persistent"
+                )}
+              </dd>
+            </div>
+            <div>
               <dt>API</dt>
               <dd>
                 <code className="break">{API_BASE}</code>
               </dd>
             </div>
           </dl>
+          <a className="sidebar-link" href={`${API_BASE}/docs`} target="_blank" rel="noreferrer">
+            Open API docs ↗
+          </a>
         </>
       )}
 
@@ -65,8 +82,10 @@ export default function HealthPanel({ health, error, loading }: {
       )}
 
       <p className="fineprint">
-        Demo data is synthetic. Storage is local to the running service; a restart
-        or new serverless instance resets tasks, approvals and memory.
+        Demo data is synthetic.{" "}
+        {health?.serverless
+          ? "This deployment is serverless: its database lives in one function instance, so a cold start clears tasks, approvals and memory."
+          : "Storage is local to the running service; restarting it clears tasks, approvals and memory."}
       </p>
     </aside>
   );

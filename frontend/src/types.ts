@@ -18,6 +18,7 @@ export interface Health {
   checkpointer: string;
   queue_backend: string;
   queue_pending: number;
+  serverless: boolean;
   version: string;
 }
 

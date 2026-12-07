@@ -27,6 +27,9 @@ class Settings(BaseSettings):
 
     app_name: str = "Multi-Agent Support & Operations Assistant"
     environment: str = "development"
+    # True when running on a serverless platform (Vercel): storage is ephemeral
+    # and requests have a hard duration limit, so long evaluations are refused.
+    serverless: bool = False
 
     # --- LLM ---------------------------------------------------------------
     llm_provider: Literal["auto", "ollama", "gemini", "rulebased"] = "auto"

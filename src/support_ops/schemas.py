@@ -296,4 +296,7 @@ class HealthResponse(BaseModel):
     checkpointer: str
     queue_backend: str
     queue_pending: int
+    # Serverless hosts wipe local storage between instances and cap request
+    # duration; the console uses this to be explicit and to limit long runs.
+    serverless: bool = False
     version: str = "0.1.0"
