@@ -9,7 +9,7 @@ description = "Multi-agent support and operations assistant with LangGraph, appr
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "Portfolio Project" }]
+authors = [{ name = "Mayank Kashyap" }]
 
 dependencies = [
   "langgraph==0.6.11",

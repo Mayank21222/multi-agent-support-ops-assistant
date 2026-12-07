@@ -1,5 +1,14 @@
-# Streamlit Community Cloud entry point.
-# The project is normally installed with `pip install -e ".[dev]"`; this file
-# lets the cloud builder install the package and all runtime dependencies from
-# the repository root. No private or paid packages are required.
--e .
+# Streamlit Community Cloud dependencies.
+#
+# The project itself is not installed with `-e .` here: Community Cloud builds
+# with uv, which skips editable requirements. The root `streamlit_app.py` shim
+# adds `src/` to sys.path instead. Keep this list in sync with `pyproject.toml`.
+langgraph==0.6.11
+langgraph-checkpoint-sqlite>=2.0.10,<3
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+streamlit>=1.40,<2
+pydantic>=2.8,<3
+pydantic-settings>=2.4,<3
+httpx>=0.27,<1
+python-dotenv>=1.0,<2

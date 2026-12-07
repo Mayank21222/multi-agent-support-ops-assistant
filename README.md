@@ -529,10 +529,11 @@ src/support_ops/
 data/
   synthetic/support_data.json
   evaluation/support_tasks.jsonl
-tests/                  76 pytest tests
+tests/                  78 pytest tests
 docs/architecture.md    deeper design notes
 docs/deployment.md      Streamlit Cloud + Gemini deployment guide
-requirements.txt        Streamlit Community Cloud install entry point
+streamlit_app.py        Streamlit Cloud entry shim (adds src/ to sys.path)
+requirements.txt        Streamlit Community Cloud dependencies
 ```
 
 ---

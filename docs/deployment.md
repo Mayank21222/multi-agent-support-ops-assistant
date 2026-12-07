@@ -49,10 +49,15 @@ This is the fastest way to publish a clickable demo.
 3. Select the repository, branch, and set:
 
    ```text
-   Main file path: src/support_ops/ui/streamlit_app.py
+   Main file path: streamlit_app.py
    ```
 
-4. Open **Advanced settings → Secrets** and paste:
+   The root `streamlit_app.py` is a thin shim: it adds `src/` to `sys.path`
+   and runs the real console under `src/support_ops/ui/`. Use it (not the
+   nested file) on Community Cloud.
+
+4. In **Advanced settings**, choose Python **3.11 or newer** (3.12 is a good
+   default). Then open **Secrets** and paste:
 
    ```toml
    SUPPORT_OPS_MODE = "embedded"
@@ -65,8 +70,10 @@ This is the fastest way to publish a clickable demo.
    `127.0.0.1:8000` inside the Streamlit container, waits for `/health`, then
    renders the console. The first paint can take a few seconds.
 
-`requirements.txt` contains `-e .`, so the cloud builder installs the project
-and its runtime dependencies. No paid package is required.
+`requirements.txt` lists the runtime dependencies explicitly. It does **not**
+use `-e .`: Community Cloud builds with uv, which silently skips editable
+requirements. The root shim supplies the import path instead. No paid package
+is required.
 
 ### Embedded-mode limitations (stated in the UI)
 

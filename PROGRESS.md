@@ -1,6 +1,6 @@
 # Progress log
 
-Build journal for the portfolio project. Dates are local development dates.
+Build journal for the project. Dates are local development dates.
 This file records what was verified, not just what was written.
 
 ## 2026-12-07 — Milestones 1–2: foundations, data, persistence
