@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { useToast } from "../hooks/useToast";
+import { IconCheck, IconChevronDown } from "../icons";
 
 export function Card({ title, subtitle, actions, children }: {
   title?: string;
@@ -59,6 +60,169 @@ export function Labeled({ label, hint, children }: { label: string; hint?: strin
       </span>
       {children}
     </label>
+  );
+}
+
+export type SelectOption<T extends string | number> = { value: T; label: string };
+
+/**
+ * A listbox-backed dropdown so the open menu follows the design system instead
+ * of the operating system's native popup. Focus stays on the trigger and the
+ * highlighted row is tracked with aria-activedescendant.
+ */
+export function Select<T extends string | number>({
+  value,
+  options,
+  onChange,
+  ariaLabel,
+  className,
+}: {
+  value: T;
+  options: readonly SelectOption<T>[];
+  onChange: (value: T) => void;
+  ariaLabel: string;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [dropUp, setDropUp] = useState(false);
+  const [active, setActive] = useState(0);
+  const wrap = useRef<HTMLDivElement | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const menu = useRef<HTMLUListElement | null>(null);
+  const listId = useId();
+
+  const selectedIndex = Math.max(
+    0,
+    options.findIndex((option) => option.value === value),
+  );
+  const selected = options[selectedIndex];
+
+  const close = useCallback((refocus = false) => {
+    setOpen(false);
+    if (refocus) trigger.current?.focus();
+  }, []);
+
+  const openMenu = useCallback(() => {
+    const rect = trigger.current?.getBoundingClientRect();
+    if (rect) {
+      setDropUp(window.innerHeight - rect.bottom < 280 && rect.top > 280);
+    }
+    setActive(selectedIndex);
+    setOpen(true);
+  }, [selectedIndex]);
+
+  function choose(next: T) {
+    onChange(next);
+    close(true);
+  }
+
+  // Close on outside pointerdown and on Escape from anywhere in the page.
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: PointerEvent) {
+      if (!wrap.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") close(true);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, close]);
+
+  // Keep the highlighted row inside the scrollable menu.
+  useEffect(() => {
+    if (!open || !menu.current) return;
+    const node = menu.current.querySelector<HTMLElement>(`[data-index="${active}"]`);
+    node?.scrollIntoView({ block: "nearest" });
+  }, [open, active]);
+
+  function onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowUp": {
+        event.preventDefault();
+        if (!open) {
+          openMenu();
+          return;
+        }
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setActive((current) => Math.min(options.length - 1, Math.max(0, current + step)));
+        return;
+      }
+      case "Home":
+        if (!open) return;
+        event.preventDefault();
+        setActive(0);
+        return;
+      case "End":
+        if (!open) return;
+        event.preventDefault();
+        setActive(options.length - 1);
+        return;
+      case "Enter":
+      case " ":
+        event.preventDefault();
+        if (open && options[active]) choose(options[active].value);
+        else openMenu();
+        return;
+      case "Tab":
+        if (open) setOpen(false);
+        return;
+    }
+  }
+
+  return (
+    <div
+      ref={wrap}
+      className={["select", open ? "is-open" : "", className].filter(Boolean).join(" ")}
+      onKeyDown={onKeyDown}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        className="select-trigger"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        aria-label={ariaLabel}
+        aria-activedescendant={open ? `${listId}-${active}` : undefined}
+        onClick={() => (open ? close() : openMenu())}
+      >
+        <span className="select-value">{selected?.label ?? "—"}</span>
+        <IconChevronDown size={15} className="select-caret" />
+      </button>
+      {open && (
+        <ul
+          ref={menu}
+          id={listId}
+          className={`select-menu${dropUp ? " select-menu-up" : ""}`}
+          role="listbox"
+          aria-label={ariaLabel}
+        >
+          {options.map((option, index) => (
+            <li key={String(option.value)}>
+              <div
+                id={`${listId}-${index}`}
+                data-index={index}
+                role="option"
+                aria-selected={option.value === value}
+                className={`select-option${index === active ? " is-active" : ""}`}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseEnter={() => setActive(index)}
+                onClick={() => choose(option.value)}
+              >
+                <span className="select-option-label">{option.label}</span>
+                {option.value === value && <IconCheck size={14} />}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

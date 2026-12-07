@@ -2,9 +2,16 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { EvaluationSummary } from "../types";
 import { useToast } from "../hooks/useToast";
-import { Card, CopyButton, ErrorBanner, Labeled, Notice, Spinner } from "./ui";
+import { Card, CopyButton, ErrorBanner, Notice, Select, Spinner } from "./ui";
 
 const PROVIDERS = ["rulebased", "ollama", "gemini", "current"] as const;
+
+const PROVIDER_OPTIONS = [
+  { value: "rulebased", label: "Rule-based (baseline)" },
+  { value: "ollama", label: "Ollama (local model)" },
+  { value: "gemini", label: "Gemini (hosted)" },
+  { value: "current", label: "Current provider" },
+] as const;
 const SERVERLESS_LIMIT = 5;
 
 export default function Evaluation({ serverless }: { serverless: boolean }) {
@@ -61,19 +68,20 @@ export default function Evaluation({ serverless }: { serverless: boolean }) {
       )}
 
       <div className="row">
-        <Labeled label="Provider">
-          <select value={provider} onChange={(event) => setProvider(event.target.value as typeof provider)}>
-            {PROVIDERS.map((option) => (
-              <option key={option} value={option}>
-                {option}
-              </option>
-            ))}
-          </select>
-        </Labeled>
-        <Labeled
-          label="Limit"
-          hint={serverless ? `max ${SERVERLESS_LIMIT}` : "0 = all 41 tasks"}
-        >
+        <div className="field">
+          <span className="field-label">Provider</span>
+          <Select
+            value={provider}
+            options={PROVIDER_OPTIONS}
+            onChange={setProvider}
+            ariaLabel="Evaluation provider"
+          />
+        </div>
+        <label className="field">
+          <span className="field-label">
+            Limit
+            <span className="hint">{serverless ? `max ${SERVERLESS_LIMIT}` : "0 = all 41 tasks"}</span>
+          </span>
           <input
             type="number"
             min={0}
@@ -81,7 +89,7 @@ export default function Evaluation({ serverless }: { serverless: boolean }) {
             value={limit}
             onChange={(event) => setLimit(Number(event.target.value))}
           />
-        </Labeled>
+        </label>
         <button className="btn btn-primary" onClick={() => void run()} disabled={busy}>
           {busy ? <Spinner label="Running…" /> : "Run evaluation"}
         </button>

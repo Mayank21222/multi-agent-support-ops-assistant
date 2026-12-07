@@ -273,6 +273,26 @@ Polish on top of that:
 confirm → `completed`. Screenshotted the resulting task card, the confirm state
 and the deployed site.
 
+## 2026-12-07 — Milestone 13: custom dropdowns
+
+- Replaced the four native `<select>` controls (task status, page size, job
+  status, evaluation provider) with a `Select` listbox component: styled
+  trigger, animated panel with a selected check, hover/keyboard highlight, and
+  space-aware flip above the trigger near the viewport bottom.
+- Full keyboard support on the trigger: Arrow/Home/End to move, Enter/Space to
+  pick, Escape/Tab/outside click to dismiss, `aria-expanded`,
+  `aria-activedescendant` and `role="option"` state. Focus never leaves the
+  trigger, so the menu cannot steal it.
+- Labels are humanized (`All statuses`, `Waiting for approval`) instead of raw
+  snake_case, and every toolbar control is a matching 36px tall.
+
+**Verified:** `npm run build` passes. CDP checks on the local console and the
+live deployment: menus open with 7 status / 4 provider options, keyboard pick
+of the third option closes the menu and keeps focus on the trigger, and the
+430px layout has no horizontal overflow. Screenshots: `/tmp/dropdown-tasks.png`,
+`/tmp/dropdown-evaluation.png`, `/tmp/dropdown-narrow.png`,
+`/tmp/deployed-dropdown.png`.
+
 ## Known issues and honest limitations
 
 - Optional API-key auth exists (`API_KEY` / `API_KEYS`); no RBAC and approval is single-reviewer.

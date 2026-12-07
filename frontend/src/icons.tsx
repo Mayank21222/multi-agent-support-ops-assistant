@@ -94,6 +94,12 @@ export const IconCopy = (props: IconProps) => (
   </Base>
 );
 
+export const IconChevronDown = (props: IconProps) => (
+  <Base {...props}>
+    <path d="m6 9 6 6 6-6" />
+  </Base>
+);
+
 export const IconChevron = (props: IconProps) => (
   <Base {...props}>
     <path d="m9 6 6 6-6 6" />

@@ -8,6 +8,7 @@ import {
   Empty,
   ErrorBanner,
   ListSkeleton,
+  Select,
   Spinner,
   StatusPill,
   relativeTime,
@@ -23,6 +24,16 @@ const STATUSES = [
   "rejected",
   "failed",
 ] as const;
+
+const STATUS_OPTIONS = STATUSES.map((value) => ({
+  value,
+  label:
+    value === "all"
+      ? "All statuses"
+      : value.charAt(0).toUpperCase() + value.slice(1).replace(/_/g, " "),
+}));
+
+const LIMIT_OPTIONS = [10, 25, 50, 100].map((value) => ({ value, label: `${value} rows` }));
 
 export default function Tasks({ onOpenTask }: { onOpenTask?: (task: TaskView) => void }) {
   const [limit, setLimit] = useState(25);
@@ -96,20 +107,18 @@ export default function Tasks({ onOpenTask }: { onOpenTask?: (task: TaskView) =>
           placeholder="Filter by text, id or user"
           aria-label="Filter tasks"
         />
-        <select value={status} onChange={(event) => setStatus(event.target.value as typeof status)} aria-label="Filter by status">
-          {STATUSES.map((value) => (
-            <option key={value} value={value}>
-              {value === "all" ? "all statuses" : value.replace(/_/g, " ")}
-            </option>
-          ))}
-        </select>
-        <select value={limit} onChange={(event) => setLimit(Number(event.target.value))} aria-label="Rows">
-          {[10, 25, 50, 100].map((value) => (
-            <option key={value} value={value}>
-              {value} rows
-            </option>
-          ))}
-        </select>
+        <Select
+          value={status}
+          options={STATUS_OPTIONS}
+          onChange={setStatus}
+          ariaLabel="Filter by status"
+        />
+        <Select
+          value={limit}
+          options={LIMIT_OPTIONS}
+          onChange={setLimit}
+          ariaLabel="Rows per page"
+        />
         <span className="muted small toolbar-note">
           {visible.length} of {tasks.length} shown
         </span>

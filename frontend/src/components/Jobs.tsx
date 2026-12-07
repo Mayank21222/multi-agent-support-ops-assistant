@@ -6,6 +6,7 @@ import {
   Card,
   Empty,
   ErrorBanner,
+  Select,
   Spinner,
   StatusPill,
   TableSkeleton,
@@ -20,6 +21,14 @@ const DEMO_JOBS: { idempotency_key: string; job_type: string }[] = [
 ];
 
 const STATUSES = ["all", "pending", "running", "succeeded", "failed", "dead_letter"] as const;
+
+const STATUS_OPTIONS = STATUSES.map((value) => ({
+  value,
+  label:
+    value === "all"
+      ? "All statuses"
+      : value.charAt(0).toUpperCase() + value.slice(1).replace(/_/g, " "),
+}));
 
 export default function Jobs() {
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -115,17 +124,12 @@ export default function Jobs() {
 
       {jobs.length > 0 && (
         <div className="row">
-          <select
+          <Select
             value={status}
-            onChange={(event) => setStatus(event.target.value as typeof status)}
-            aria-label="Filter jobs by status"
-          >
-            {STATUSES.map((value) => (
-              <option key={value} value={value}>
-                {value === "all" ? "all statuses" : value.replace(/_/g, " ")}
-              </option>
-            ))}
-          </select>
+            options={STATUS_OPTIONS}
+            onChange={setStatus}
+            ariaLabel="Filter jobs by status"
+          />
           <span className="muted small">
             {visible.length} of {jobs.length} jobs
           </span>
