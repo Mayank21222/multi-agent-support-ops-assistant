@@ -1,90 +1,101 @@
 import type { TaskView } from "../types";
 
-const LABELS: Record<string, string> = {
-  validate_input: "Validate",
-  supervisor: "Supervisor",
-  billing_worker: "Billing",
-  technical_worker: "Technical",
-  validate_result: "Check result",
-  approval_gate: "Approval",
-  execute_refund: "Refund",
-  cancel_refund: "Cancelled",
-  clarify: "Clarify",
-  finalize: "Finalize",
-  memory_update: "Memory",
-};
-
 type StageState = "done" | "active" | "waiting" | "queued" | "failed";
 
 type Stage = {
-  node: string;
+  key: string;
   label: string;
-  ms?: number;
+  ms: number;
   state: StageState;
 };
 
-function stageLabel(node: string): string {
-  return (
-    LABELS[node] ??
-    node.replace(/_/g, " ").replace(/\b\w/g, (character) => character.toUpperCase())
-  );
-}
+/**
+ * Internal graph nodes folded into the customer-facing workflow:
+ * supervisor → specialist → check details → approval → action → response → saved.
+ * `validate_input` is an internal guard and is not shown.
+ */
+const STAGE_FOR: Record<string, { key: string; label: string }> = {
+  supervisor: { key: "supervisor", label: "Supervisor" },
+  billing_worker: { key: "billing", label: "Billing agent" },
+  technical_worker: { key: "technical", label: "Technical agent" },
+  validate_result: { key: "check", label: "Check details" },
+  approval_gate: { key: "approval", label: "Human approval" },
+  execute_refund: { key: "action", label: "Action" },
+  cancel_refund: { key: "action", label: "Action" },
+  clarify: { key: "clarify", label: "Clarify" },
+  finalize: { key: "response", label: "Response" },
+  memory_update: { key: "saved", label: "Saved" },
+};
 
-function msBetween(from: unknown, to: unknown): number | undefined {
-  if (typeof from !== "string" || typeof to !== "string") return undefined;
+function msBetween(from: unknown, to: unknown): number {
+  if (typeof from !== "string" || typeof to !== "string") return 0;
   const start = new Date(from).getTime();
   const end = new Date(to).getTime();
-  if (Number.isNaN(start) || Number.isNaN(end)) return undefined;
+  if (Number.isNaN(start) || Number.isNaN(end)) return 0;
   return Math.max(0, end - start);
 }
 
-/**
- * Turn the execution log into the pipeline the reviewer actually sees: each
- * node once, in the order it ran, with the time until the next step.
- */
+function formatMs(ms: number): string {
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+}
+
 function buildStages(task: TaskView): Stage[] {
   const entries = task.execution_log;
   const stages: Stage[] = [];
-  const seen = new Set<string>();
+  const byKey = new Map<string, Stage>();
 
   entries.forEach((entry, index) => {
     const node = typeof entry.node === "string" ? entry.node : "";
-    if (!node || seen.has(node)) return;
-    seen.add(node);
-    stages.push({
-      node,
-      label: stageLabel(node),
-      ms: msBetween(entry.ts, entries[index + 1]?.ts),
-      state: "done",
-    });
+    const mapped = STAGE_FOR[node];
+    if (!mapped) return;
+
+    let stage = byKey.get(mapped.key);
+    if (!stage) {
+      stage = { key: mapped.key, label: mapped.label, ms: 0, state: "done" };
+      byKey.set(mapped.key, stage);
+      stages.push(stage);
+    }
+    // Attribute the time until the next log entry to this stage.
+    stage.ms += msBetween(entry.ts, entries[index + 1]?.ts);
   });
 
-  // A task created moments ago has no log yet: show the expected path instead
-  // of an empty strip.
+  // A task created moments ago has no log yet: preview the expected path.
   if (stages.length === 0) {
-    const queued = ["validate_input", "supervisor"];
-    if (task.route) queued.push(task.route);
-    queued.push("finalize");
-    return queued.map((node) => ({
-      node,
-      label: stageLabel(node),
-      state: task.status === "running" ? "queued" : "queued",
-    }));
+    const queued: Stage[] = [
+      { key: "supervisor", label: "Supervisor", ms: 0, state: "queued" },
+    ];
+    if (task.route === "billing_worker") {
+      queued.push({ key: "billing", label: "Billing agent", ms: 0, state: "queued" });
+    } else if (task.route === "technical_worker") {
+      queued.push({ key: "technical", label: "Technical agent", ms: 0, state: "queued" });
+    }
+    queued.push({ key: "response", label: "Response", ms: 0, state: "queued" });
+    return queued;
   }
 
-  if (task.status === "waiting_for_approval") {
-    // The gate interrupts before it can write a log entry, so add it here.
-    const gate = stages.find((stage) => stage.node === "approval_gate");
-    if (gate) gate.state = "waiting";
-    else stages.push({ node: "approval_gate", label: "Approval", state: "waiting" });
-  } else if (task.status === "waiting_for_clarification") {
-    const clarify = stages.find((stage) => stage.node === "clarify");
-    if (clarify) clarify.state = "waiting";
-    else stages.push({ node: "clarify", label: "Clarify", state: "waiting" });
-  } else if (task.status === "running") {
-    stages[stages.length - 1].state = "active";
-  } else if (task.status === "failed" || task.status === "max_steps_exceeded") {
-    stages[stages.length - 1].state = "failed";
+  const last = stages[stages.length - 1];
+  switch (task.status) {
+    case "waiting_for_approval": {
+      // The gate interrupts before it can write a log entry, so add it here.
+      const gate = byKey.get("approval");
+      if (gate) gate.state = "waiting";
+      else stages.push({ key: "approval", label: "Human approval", ms: 0, state: "waiting" });
+      break;
+    }
+    case "waiting_for_clarification": {
+      const clarify = byKey.get("clarify");
+      if (clarify) clarify.state = "waiting";
+      else stages.push({ key: "clarify", label: "Clarify", ms: 0, state: "waiting" });
+      break;
+    }
+    case "running":
+      last.state = "active";
+      break;
+    case "failed":
+    case "max_steps_exceeded":
+      last.state = "failed";
+      break;
   }
 
   return stages;
@@ -99,7 +110,7 @@ export default function Pipeline({ task }: { task: TaskView }) {
       <ol className="pipeline-track">
         {stages.map((stage, index) => (
           <li
-            key={`${stage.node}-${index}`}
+            key={`${stage.key}-${index}`}
             className={`pipeline-stage is-${stage.state}`}
             aria-current={
               stage.state === "active" || stage.state === "waiting" ? "step" : undefined
@@ -107,7 +118,7 @@ export default function Pipeline({ task }: { task: TaskView }) {
           >
             <span className="pipeline-dot" aria-hidden />
             <span className="pipeline-label">{stage.label}</span>
-            {stage.ms !== undefined && <span className="pipeline-ms">+{stage.ms} ms</span>}
+            {stage.ms > 0 && <span className="pipeline-ms">+{formatMs(stage.ms)}</span>}
           </li>
         ))}
       </ol>

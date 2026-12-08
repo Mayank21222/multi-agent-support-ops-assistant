@@ -6,7 +6,6 @@ import Pipeline from "./Pipeline";
 import {
   CopyButton,
   ErrorBanner,
-  Metric,
   Notice,
   Spinner,
   StatusPill,
@@ -69,7 +68,7 @@ export default function TaskCard({ task, onUpdate }: {
     try {
       const updated = await api<TaskView>(`/approvals/${approval.approval_id}/decision`, {
         method: "POST",
-        body: JSON.stringify({ decision, decided_by: "console-reviewer", note }),
+        body: JSON.stringify({ decision, decided_by: "Console reviewer", note }),
       });
       setConfirming(false);
       setNote("");
@@ -136,20 +135,12 @@ export default function TaskCard({ task, onUpdate }: {
 
       <Pipeline task={task} />
 
-      <div className="metrics">
-        <Metric label="Route" value={pretty(task.route)} />
-        <Metric label="Worker" value={pretty(task.worker)} />
-        <Metric label="Steps" value={`${task.step_count} / ${task.max_steps}`} />
-      </div>
+      <p className="task-meta-line muted small">
+        {task.worker ? `${pretty(task.worker)} agent` : pretty(task.route)} · {task.step_count} of{" "}
+        {task.max_steps} steps
+      </p>
 
       <ErrorBanner message={error} />
-
-      {task.final_response && (
-        <div className="answer">
-          <h4>Answer</h4>
-          <p>{task.final_response}</p>
-        </div>
-      )}
 
       {needsAnswer && task.clarification_question && (
         <Notice tone="info">
@@ -182,7 +173,8 @@ export default function TaskCard({ task, onUpdate }: {
           {approval.action_type.replace(/_/g, " ")}).
           <p className="muted">{approval.reason}</p>
           <p className="muted small">
-            approval <code>{approval.approval_id}</code> · requested {relativeTime(approval.requested_at)}
+            approval <code>{approval.approval_id}</code> · requested{" "}
+            {relativeTime(approval.requested_at)}
           </p>
           <div className="inline-form">
             <input
@@ -199,7 +191,11 @@ export default function TaskCard({ task, onUpdate }: {
                   disabled={busy !== null}
                   aria-busy={busy === "approve"}
                 >
-                  {busy === "approve" ? <Spinner label="Executing…" /> : `Confirm ${money(approval.amount_inr)} refund`}
+                  {busy === "approve" ? (
+                    <Spinner label="Executing…" />
+                  ) : (
+                    `Confirm ${money(approval.amount_inr)} refund`
+                  )}
                 </button>
                 <button className="btn" onClick={() => setConfirming(false)} disabled={busy !== null}>
                   Cancel
@@ -207,7 +203,11 @@ export default function TaskCard({ task, onUpdate }: {
               </>
             ) : (
               <>
-                <button className="btn btn-approve" onClick={() => setConfirming(true)} disabled={busy !== null}>
+                <button
+                  className="btn btn-approve"
+                  onClick={() => setConfirming(true)}
+                  disabled={busy !== null}
+                >
                   Approve…
                 </button>
                 <button
@@ -238,7 +238,7 @@ export default function TaskCard({ task, onUpdate }: {
       )}
 
       {task.execution_log.length > 0 && (
-        <details open={task.execution_log.length <= 8}>
+        <details open={task.execution_log.length <= 6}>
           <summary>Execution log ({task.execution_log.length} steps)</summary>
           <p className="muted small log-context">
             user <code>{task.user_id}</code> · case <code>{task.case_id || "—"}</code> · provider{" "}
@@ -282,35 +282,39 @@ export default function TaskCard({ task, onUpdate }: {
         </details>
       )}
 
-      {task.worker_results.length > 0 && (
-        <details>
-          <summary>Worker results ({task.worker_results.length})</summary>
+      <details className="dev-details">
+        <summary>Developer details</summary>
+        <p className="muted small">
+          Raw worker output, the memory facts this task used, and the persisted event history.
+        </p>
+        <h4>Worker results</h4>
+        {task.worker_results.length > 0 ? (
           <Json value={task.worker_results} />
-        </details>
-      )}
-
-      {task.memory_used.length > 0 && (
-        <details>
-          <summary>Memory used ({task.memory_used.length})</summary>
+        ) : (
+          <p className="muted small">No worker output recorded.</p>
+        )}
+        <h4>Memory used</h4>
+        {task.memory_used.length > 0 ? (
           <Json value={task.memory_used} />
-        </details>
-      )}
-
-      <div className="history-disclosure">
-        <button
-          className="btn btn-quiet"
-          onClick={() => void loadHistory()}
-          disabled={historyBusy}
-          aria-expanded={Boolean(history)}
-        >
-          {historyBusy
-            ? "Loading task history…"
-            : history
-              ? "Hide task history"
-              : "Load task history (events, route history)"}
-        </button>
+        ) : (
+          <p className="muted small">No saved facts were needed.</p>
+        )}
+        <div className="form-actions">
+          <button
+            className="btn btn-quiet"
+            onClick={() => void loadHistory()}
+            disabled={historyBusy}
+            aria-expanded={Boolean(history)}
+          >
+            {historyBusy
+              ? "Loading history…"
+              : history
+                ? "Hide event history"
+                : "Load event history"}
+          </button>
+        </div>
         {history && <Json value={history} />}
-      </div>
+      </details>
     </div>
   );
 }

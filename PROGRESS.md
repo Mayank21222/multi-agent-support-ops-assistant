@@ -417,6 +417,25 @@ of the third option closes the menu and keeps focus on the trigger, and the
 - README and deployment docs use the new paths and backend install command.
 - Verified: `npm run build`, `pytest backend` (78 passed, 2 skipped), `compileall`.
 
+## 2026-12-08 — Milestone 19: quieter console that mirrors the seven-step workflow
+
+- Guide is down to three cards: the workflow in seven plain steps (message →
+  supervisor → specialist → check details → human approval → complete → saved),
+  the fixed dataset, and five prompts to try. The long memory/approval/activity/
+  evaluation explainers were removed; the screens speak for themselves.
+- A task no longer repeats itself: the answer that already appears in the chat is
+  not rendered again, and the three route/worker/steps tiles became one meta
+  line (`Billing agent · 5 of 8 steps`).
+- Raw worker output, memory facts and the persisted event history now sit behind
+  a single **Developer details** disclosure instead of three separate ones.
+- The pipeline strip folds internal nodes into the workflow a reviewer cares
+  about — Supervisor → Billing/Technical agent → Check details → Human approval →
+  Action → Response → Saved — with the time each stage consumed. Approval and
+  clarification remain highlighted while the workflow is waiting.
+- General questions are answered directly by the supervisor; the Guide says so
+  alongside the two specialists, so the stated workflow is accurate.
+- Verified: `npm run build`, `pytest backend` (78 passed, 2 skipped).
+
 ## Next
 
 - Add authentication and reviewer roles.
