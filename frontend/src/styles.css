@@ -2326,6 +2326,253 @@ code {
   margin: 14px 0 0;
 }
 
+/* Workflow flowchart ------------------------------------------------------ */
+.flow {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.flow-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 12px;
+  padding-bottom: 20px;
+}
+
+.flow-step:last-child {
+  padding-bottom: 0;
+}
+
+.flow-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 34px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+
+.flow-step:not(:last-child)::after {
+  content: "▾";
+  position: absolute;
+  left: 7px;
+  bottom: 5px;
+  width: 16px;
+  text-align: center;
+  font-size: 0.6rem;
+  line-height: 1;
+  color: var(--muted-2);
+  background: var(--surface);
+}
+
+.flow-index {
+  position: relative;
+  z-index: 1;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--brand-deep);
+  background: var(--brand-soft);
+  border: 1px solid var(--line);
+}
+
+.flow-body {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 9px 12px 10px;
+}
+
+.flow-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.flow-head strong {
+  font-size: 0.9rem;
+}
+
+.flow-body p {
+  margin: 3px 0 0;
+  font-size: 0.83rem;
+  color: var(--muted);
+}
+
+.flow-tag {
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--brand-deep);
+  background: var(--brand-soft);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.flow-lanes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.flow-lane {
+  border: 1px dashed var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface-2);
+  padding: 6px 9px;
+}
+
+.flow-lane strong {
+  display: block;
+  font-size: 0.78rem;
+}
+
+.flow-lane span {
+  display: block;
+  margin-top: 1px;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+/* Data-flow diagram ------------------------------------------------------- */
+.dataflow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr) 22px minmax(0, 1fr);
+  gap: 4px;
+  align-items: stretch;
+  margin-bottom: 14px;
+}
+
+.dataflow-stage {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: 10px 12px;
+}
+
+.dataflow-label {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--brand-deep);
+}
+
+.dataflow-list {
+  list-style: none;
+  margin: 7px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.dataflow-list li {
+  position: relative;
+  padding-left: 12px;
+  font-size: 0.8rem;
+  color: var(--ink-2);
+}
+
+.dataflow-list li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.5em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--brand);
+  opacity: 0.55;
+}
+
+.dataflow-arrow {
+  display: grid;
+  place-items: center;
+  font-size: 1rem;
+  color: var(--muted-2);
+}
+
+@media (max-width: 760px) {
+  .dataflow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dataflow-arrow {
+    height: 18px;
+    transform: rotate(90deg);
+  }
+}
+
+/* Fixed versus changing data --------------------------------------------- */
+.fixed-ledger {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.fixed-col {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--brand);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: 10px 12px;
+}
+
+.fixed-col.is-mutable {
+  border-left-color: var(--amber);
+}
+
+.fixed-col h4 {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.fixed-col ul {
+  margin: 6px 0 0;
+  padding-left: 17px;
+  display: grid;
+  gap: 3px;
+  font-size: 0.8rem;
+  color: var(--ink-2);
+}
+
+.fixed-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--green);
+  background: var(--green-soft);
+  border-radius: 999px;
+  padding: 3px 9px;
+  white-space: nowrap;
+}
+
+.limits-table td {
+  vertical-align: top;
+}
+
+.limits-table td:first-child {
+  width: 34%;
+}
+
 .task-meta-line {
   margin: 0;
 }

@@ -174,10 +174,11 @@ the graph small makes routing accuracy, state, and failure modes testable.
   conversation — every customer message and assistant reply — in one scrollable
   box, with a per-reply **Details** toggle for the pipeline, stage timings and
   step log. Activity is one timeline of every request and approval decision with
-  totals at the top; any row opens that request. A single global Refresh syncs
-  every tab, New session starts clean, and reloading the page starts fresh. It is
-  a static SPA and a thin HTTP client; no workflow logic is duplicated in the
-  browser. See [`frontend/`](frontend) and
+  totals at the top; any row opens that request. One global Refresh syncs every
+  tab and never clears the conversation; the conversation and context are saved
+  in the browser and restored on reload, and **New session** is the only action
+  that clears them. It is a static SPA and a thin HTTP client; no workflow logic
+  is duplicated in the browser. See [`frontend/`](frontend) and
   [`docs/deployment.md`](docs/deployment.md).
 - The evaluation runner stays in the backend (`python -m app.evaluation.runner`);
   the console tab was retired for now.

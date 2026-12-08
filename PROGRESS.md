@@ -465,3 +465,25 @@ of the third option closes the menu and keeps focus on the trigger, and the
   (₹40 auto, ₹500 approval, ₹5,000 fails safely).
 - Verified: `npm run build` (42 modules, no type errors).
 
+## 2026-12-08 — Milestone 21: saved sessions, resilient lists, flowchart Guide
+
+- The conversation now survives a page reload: transcript and context are saved
+  in localStorage (`support-ops.session.v1`, newest 25 tasks) and restored on
+  mount, then merged with the server copies. The header Refresh only syncs; New
+  session is the only action that clears the saved conversation.
+- Restoring is defensive: malformed JSON is ignored, a full quota retries with a
+  slim payload, and a completed local task is never replaced by a `running`
+  server copy. While a task is running or waiting, the console polls every 5s so
+  a reply lands without pressing Refresh.
+- Activity and Approvals merge this browser's transcript into their lists, so a
+  partial or cold serverless read cannot make a request or pending approval
+  disappear between polls.
+- Guide is now diagram-led: a seven-step flow with the three routing lanes and
+  the approval gate, a reads → decides → outcome data-flow diagram, and a
+  fixed-versus-changing ledger stating the dataset is fixed (4 customers, 7
+  invoices, 3 cases, 8 articles, ₹100 limit). A new limits table lists eight
+  constraints and what the workflow does instead.
+- Verified: `npm run build` (43 modules, no type errors); headless Chrome
+  restored a seeded session (request, reply, case) and rewrote the saved session
+  after mount; Guide screenshot checked at 1280px.
+

@@ -28,14 +28,19 @@ export default function Approvals({
   onDecided,
   active = true,
   refreshSignal = 0,
+  knownApprovals = [],
 }: {
   onDecided?: () => void;
   /** Re-fetch when the tab becomes visible; the panel itself stays mounted. */
   active?: boolean;
   /** Global Refresh counter shared by every tab. */
   refreshSignal?: number;
+  /** Pending approvals already visible in this browser's conversation. */
+  knownApprovals?: Approval[];
 }) {
   const [pending, setPending] = useState<Approval[]>([]);
+  const knownRef = useRef<Approval[]>(knownApprovals);
+  knownRef.current = knownApprovals;
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -47,7 +52,14 @@ export default function Approvals({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setPending(await api<Approval[]>("/approvals/pending"));
+      const fresh = await api<Approval[]>("/approvals/pending");
+      // A partial or cold read must not hide an approval the reviewer can see
+      // waiting in the conversation.
+      const byId = new Map(fresh.map((approval) => [approval.approval_id, approval]));
+      for (const approval of knownRef.current) {
+        if (!byId.has(approval.approval_id)) byId.set(approval.approval_id, approval);
+      }
+      setPending([...byId.values()]);
       setError(null);
     } catch (err) {
       setError((err as Error).message);

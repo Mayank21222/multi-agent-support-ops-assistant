@@ -34,6 +34,16 @@ function atTime(value: string | null | undefined): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
+/** Keep whichever copy of a task changed most recently. */
+function pickNewer(current: TaskRecord | undefined, next: TaskRecord): TaskRecord {
+  if (!current) return next;
+  const currentAt = atTime(current.updated_at);
+  const nextAt = atTime(next.updated_at);
+  if (currentAt === 0) return next;
+  if (nextAt === 0) return current;
+  return nextAt >= currentAt ? next : current;
+}
+
 function decisionTitle(approval: Approval): string {
   const verdict = approval.status === "approved" ? "Approved" : "Rejected";
   const action = approval.action_type.replace(/_/g, " ");
@@ -45,15 +55,23 @@ function decisionTitle(approval: Approval): string {
 export default function Activity({
   active = true,
   refreshSignal = 0,
+  knownTasks = [],
   onOpenTask,
 }: {
   /** Re-fetch when the tab becomes visible; the panel itself stays mounted. */
   active?: boolean;
   /** Global Refresh counter shared by every tab. */
   refreshSignal?: number;
+  /** Requests this browser already knows about, so a partial read can't hide them. */
+  knownTasks?: TaskView[];
   onOpenTask?: (task: TaskView) => void;
 }) {
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
+  // Everything this tab has ever seen; the list only grows, so nothing the
+  // reviewer just created can disappear between polls.
+  const seenTasks = useRef(new Map<string, TaskRecord>());
+  const knownRef = useRef<TaskView[]>(knownTasks);
+  knownRef.current = knownTasks;
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [kind, setKind] = useState<Kind>("all");
   const [query, setQuery] = useState("");
@@ -68,7 +86,18 @@ export default function Activity({
         api<TaskRecord[]>("/tasks?limit=100"),
         api<Approval[]>("/approvals"),
       ]);
-      setTasks(taskList);
+      const merged = seenTasks.current;
+      for (const task of taskList) {
+        merged.set(task.task_id, pickNewer(merged.get(task.task_id), task));
+      }
+      for (const task of knownRef.current) {
+        merged.set(task.task_id, pickNewer(merged.get(task.task_id), task));
+      }
+      setTasks(
+        [...merged.values()]
+          .sort((a, b) => atTime(b.created_at) - atTime(a.created_at))
+          .slice(0, 200),
+      );
       setApprovals(approvalList);
       setError(null);
     } catch (err) {

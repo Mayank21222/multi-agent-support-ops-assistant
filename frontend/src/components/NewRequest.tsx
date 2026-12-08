@@ -94,7 +94,7 @@ export default function NewRequest({
             type="button"
             className="btn btn-quiet chat-session"
             onClick={onNewSession}
-            title="Clear this conversation and start fresh"
+            title="Clear the saved conversation and start fresh"
           >
             <IconPlus size={14} />
             <span>New session</span>
@@ -102,7 +102,7 @@ export default function NewRequest({
           <span className="muted small chat-context-note">
             {userId.trim().length < 3
               ? "User id needs at least 3 characters before you can send."
-              : "One customer and one case for every message in this conversation."}
+              : "Saved in this browser — reload restores it, Refresh only syncs."}
           </span>
         </div>
 
@@ -111,8 +111,8 @@ export default function NewRequest({
             <div className="chat-empty">
               <p className="muted">
                 Nothing here yet. Type a customer message or tap an example — every reply stays in
-                this box, and <strong>Details</strong> opens the pipeline, timings and logs for that
-                reply.
+                this box, <strong>Details</strong> opens its pipeline, timings and logs, and the
+                conversation is saved in this browser until you start a new session.
               </p>
             </div>
           ) : (

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { Health, TaskView } from "./types";
+import { clearSession, loadSession, saveSession } from "./session";
+import type { Approval, Health, TaskView } from "./types";
 import Sidebar from "./components/Sidebar";
 import { Spinner, relativeTime } from "./components/ui";
 import { IconAlert, IconMoon, IconPlus, IconRefresh, IconSun } from "./icons";
@@ -20,7 +21,8 @@ const SECTIONS: Record<Tab, { title: string; description: string }> = {
   },
   request: {
     title: "New request",
-    description: "Send customer messages and read every reply, with details on demand.",
+    description:
+      "Send customer messages and read every reply, with details on demand. The conversation is saved in this browser.",
   },
   approvals: {
     title: "Approvals",
@@ -33,6 +35,10 @@ const SECTIONS: Record<Tab, { title: string; description: string }> = {
 };
 
 const TAB_IDS = Object.keys(SECTIONS) as Tab[];
+
+// Read the saved conversation once, before the console mounts, so every piece
+// of state starts from the same snapshot.
+const RESTORED = loadSession();
 
 /** Retired sections keep their old links working. */
 const LEGACY_TABS: Record<string, Tab> = {
@@ -63,10 +69,10 @@ function Console() {
   const [healthError, setHealthError] = useState<string | null>(null);
   const [checking, setChecking] = useState(true);
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
-  const [userId, setUserId] = useState("cust_001");
-  const [caseId, setCaseId] = useState("");
+  const [userId, setUserId] = useState(RESTORED?.userId ?? "cust_001");
+  const [caseId, setCaseId] = useState(RESTORED?.caseId ?? "");
   // Every request and reply in this browser session, oldest first.
-  const [thread, setThread] = useState<TaskView[]>([]);
+  const [thread, setThread] = useState<TaskView[]>(RESTORED?.thread ?? []);
   const [approvalCount, setApprovalCount] = useState<number | null>(null);
   // One counter that every tab watches, so a single Refresh keeps the whole
   // console in step instead of each panel refreshing on its own.
@@ -74,7 +80,8 @@ function Console() {
   // Changing this remounts the panels, which is how "New session" drops every
   // piece of tab-local state (lists, forms, open task detail).
   const [sessionKey, setSessionKey] = useState(0);
-  const threadRef = useRef<TaskView[]>([]);
+  const threadRef = useRef<TaskView[]>(RESTORED?.thread ?? []);
+  const announcedRestore = useRef(false);
   const toast = useToast();
 
   /** Insert or replace one task in the transcript. `null` clears it. */
@@ -128,6 +135,24 @@ function Console() {
     [],
   );
 
+  // Mirror the open conversation into this browser. Refresh only merges newer
+  // server data into it; it never clears anything.
+  useEffect(() => {
+    saveSession({ userId, caseId, thread, savedAt: new Date().toISOString() });
+  }, [userId, caseId, thread]);
+
+  useEffect(() => {
+    if (announcedRestore.current) return;
+    announcedRestore.current = true;
+    const count = RESTORED?.thread.length ?? 0;
+    if (count > 0) {
+      toast.push(
+        `Session restored — ${count} ${count === 1 ? "exchange" : "exchanges"} from this browser.`,
+        "info",
+      );
+    }
+  }, [toast]);
+
   const refresh = useCallback(async (silent = false) => {
     if (!silent) setChecking(true);
     const current = threadRef.current;
@@ -152,7 +177,13 @@ function Console() {
       if (result.status === "fulfilled") fresh.set(result.value.task_id, result.value);
     });
     if (fresh.size > 0) {
-      const merged = threadRef.current.map((item) => fresh.get(item.task_id) ?? item);
+      const merged = threadRef.current.map((item) => {
+        const server = fresh.get(item.task_id);
+        if (!server) return item;
+        // A partial or cold read must not walk a finished answer backwards.
+        if (item.status === "completed" && server.status === "running") return item;
+        return server;
+      });
       threadRef.current = merged;
       setThread(merged);
     }
@@ -169,6 +200,7 @@ function Console() {
 
   /** A clean console: no conversation, no cached lists, default context. */
   const startNewSession = useCallback(() => {
+    clearSession();
     applyTask(null);
     setUserId("cust_001");
     setCaseId("");
@@ -188,6 +220,18 @@ function Console() {
     const timer = window.setInterval(() => void refresh(true), 30000);
     return () => window.clearInterval(timer);
   }, [refresh]);
+
+  // While something is still running or waiting on a person, pull the latest
+  // state every few seconds so replies appear without anyone pressing Refresh.
+  const hasLiveTask = thread.some(
+    (item) => item.status === "running" || item.status === "waiting_for_approval",
+  );
+
+  useEffect(() => {
+    if (!hasLiveTask) return;
+    const timer = window.setInterval(() => void refresh(true), 5000);
+    return () => window.clearInterval(timer);
+  }, [hasLiveTask, refresh]);
 
   useEffect(() => {
     function sync() {
@@ -246,6 +290,9 @@ function Console() {
           <Approvals
             active={active}
             refreshSignal={refreshSignal}
+            knownApprovals={thread
+              .filter((item) => item.status === "waiting_for_approval" && item.approval?.status === "pending")
+              .map((item) => item.approval as Approval)}
             onDecided={() => {
               setRefreshSignal((current) => current + 1);
               void refresh();
@@ -257,6 +304,7 @@ function Console() {
           <Activity
             active={active}
             refreshSignal={refreshSignal}
+            knownTasks={thread}
             onOpenTask={(next) => {
               focusTask(next);
               // The request tab reuses the shared context bar, so carry the
@@ -303,7 +351,7 @@ function Console() {
                 className="btn btn-ghost"
                 onClick={onRefresh}
                 disabled={checking}
-                title="Sync every tab, the health card and the approval count"
+                title="Sync every tab with the server — keeps this conversation, never clears it"
               >
                 {checking ? <Spinner /> : <IconRefresh size={15} />}
                 <span>Refresh</span>
@@ -311,7 +359,7 @@ function Console() {
               <button
                 className="btn btn-ghost"
                 onClick={startNewSession}
-                title="Start a new session: clears the open conversation, context and tab state"
+                title="Start a new session: clears the saved conversation, context and tab state"
               >
                 <IconPlus size={15} />
                 <span>New session</span>
@@ -354,7 +402,8 @@ function Console() {
               refunds are synthetic.
             </span>
             <span>
-              Reloading the page starts a fresh console · Refresh syncs every tab · checks every 30s.
+              Conversation saved in this browser — reload restores it · Refresh only syncs every tab ·
+              New session clears it.
             </span>
           </footer>
         </div>
