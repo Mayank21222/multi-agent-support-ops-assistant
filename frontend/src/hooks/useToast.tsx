@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 type Tone = "success" | "error" | "info";
@@ -19,15 +19,25 @@ const ToastContext = createContext<ToastApi | null>(null);
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const nextId = useRef(1);
+  const timers = useRef<number[]>([]);
+
+  // Drop pending dismissals when the provider unmounts so no timer writes to
+  // state after teardown.
+  useEffect(() => {
+    const pending = timers.current;
+    return () => pending.forEach((timer) => window.clearTimeout(timer));
+  }, []);
 
   const clear = useCallback(() => setToasts([]), []);
 
   const push = useCallback((message: string, tone: Tone = "info") => {
     const id = nextId.current++;
     setToasts((current) => [...current, { id, tone, message }]);
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       setToasts((current) => current.filter((toast) => toast.id !== id));
+      timers.current = timers.current.filter((item) => item !== timer);
     }, tone === "error" ? 8000 : 5000);
+    timers.current.push(timer);
   }, []);
 
   const value = useMemo(() => ({ push, clear }), [push, clear]);

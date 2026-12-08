@@ -310,22 +310,9 @@ def create_app(
     ) -> EvaluationSummary:
         from ..evaluation.runner import run_evaluation
 
-        # A full suite issues ~41 model calls and takes minutes. Serverless
-        # platforms cap a request at tens of seconds, so fail clearly instead of
-        # being killed mid-run with an opaque 504.
-        if rt.settings.serverless and (payload.limit is None or payload.limit > SERVERLESS_EVAL_LIMIT):
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "This deployment is serverless, where a request cannot run the full suite. "
-                    f"Pass limit<={SERVERLESS_EVAL_LIMIT} here, or run the full evaluation from "
-                    "the CLI: `python -m support_ops.evaluation.runner --provider <name>`."
-                ),
-            )
-
-        # "current" means the provider this process actually selected, which is
-        # not necessarily the configured value (LLM_PROVIDER=auto resolves at
-        # startup, and may have degraded to the rule-based fallback).
+        # Reject an unavailable provider first: telling someone to shorten a run
+        # they cannot start at all (for example Ollama on a hosted deployment)
+        # would send them down the wrong path.
         provider = (
             rt.provider.name.split(":")[0].replace("+rulebased-fallback", "")
             if payload.provider == "current"
@@ -346,6 +333,24 @@ def create_app(
                     f"Available providers: {', '.join(available)}.{hint}"
                 ),
             )
+
+        # A full suite issues ~41 model calls and takes minutes. Serverless
+        # platforms cap a request at tens of seconds, so fail clearly instead of
+        # being killed mid-run with an opaque 504.
+        if rt.settings.serverless and (payload.limit is None or payload.limit > SERVERLESS_EVAL_LIMIT):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "This deployment is serverless, where a request cannot run the full suite. "
+                    f"Pass limit<={SERVERLESS_EVAL_LIMIT} here, or run the full evaluation from "
+                    "the CLI: `python -m support_ops.evaluation.runner --provider <name>`."
+                ),
+            )
+
+        # "current" was resolved above to the provider this process actually
+        # selected, which is not necessarily the configured value
+        # (LLM_PROVIDER=auto resolves at startup and may have degraded to the
+        # rule-based fallback).
         report = run_evaluation(
             provider_name=provider,
             limit=payload.limit,

@@ -17,10 +17,12 @@ import {
 
 const STATUSES = [
   "all",
-  "completed",
-  "waiting_for_approval",
-  "waiting_for_clarification",
-  "out_of_scope",
+      "completed",
+    "running",
+    "waiting_for_approval",
+    "waiting_for_clarification",
+    "out_of_scope",
+    "max_steps_exceeded",
   "rejected",
   "failed",
 ] as const;
@@ -35,7 +37,11 @@ const STATUS_OPTIONS = STATUSES.map((value) => ({
 
 const LIMIT_OPTIONS = [10, 25, 50, 100].map((value) => ({ value, label: `${value} rows` }));
 
-export default function Tasks({ onOpenTask }: { onOpenTask?: (task: TaskView) => void }) {
+export default function Tasks({ onOpenTask, active = true }: {
+  onOpenTask?: (task: TaskView) => void;
+  /** Re-fetch when the tab becomes visible; the panel itself stays mounted. */
+  active?: boolean;
+}) {
   const [limit, setLimit] = useState(25);
   const [status, setStatus] = useState<(typeof STATUSES)[number]>("all");
   const [query, setQuery] = useState("");
@@ -59,8 +65,8 @@ export default function Tasks({ onOpenTask }: { onOpenTask?: (task: TaskView) =>
   }, []);
 
   useEffect(() => {
-    void load(limit);
-  }, [load, limit]);
+    if (active) void load(limit);
+  }, [load, limit, active]);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();

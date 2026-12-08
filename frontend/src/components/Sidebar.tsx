@@ -1,8 +1,26 @@
 import type { ComponentType, KeyboardEvent } from "react";
-import { API_BASE } from "../api";
 import type { Health } from "../types";
 import { IconBook, IconBrain, IconChart, IconChat, IconLayers, IconQueue, IconShield } from "../icons";
 import type { Tab } from "../App";
+
+/** "gemini:gemini-2.5-flash" is a provider plus a model, not one long name. */
+function providerParts(name: string): { label: string; model?: string }[] {
+  return name.split("+").map((part) => {
+    const [base, ...rest] = part.split(":");
+    const key = base.trim();
+    const label =
+      key === "rulebased"
+        ? "Rule-based"
+        : key === "rulebased-fallback"
+          ? "Rule-based fallback"
+          : key === "gemini"
+            ? "Gemini"
+            : key === "ollama"
+              ? "Ollama"
+              : key.charAt(0).toUpperCase() + key.slice(1);
+    return { label, model: rest.join(":") || undefined };
+  });
+}
 
 const NAV: { id: Tab; label: string; icon: ComponentType<{ size?: number }> }[] = [
   { id: "guide", label: "Guide", icon: IconBook },
@@ -104,16 +122,17 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
               <div>
                 <dt>Provider</dt>
                 <dd>
-                  {health.provider
-                    .split("+")
-                    .map((part) =>
-                      part === "rulebased"
-                        ? "Rule-based"
-                        : part === "rulebased-fallback"
-                          ? "rule-based fallback"
-                          : part.charAt(0).toUpperCase() + part.slice(1),
-                    )
-                    .join(" + ")}
+                  {providerParts(health.provider).map((part, index) => (
+                    <span key={`${part.label}-${index}`}>
+                      {index > 0 && " + "}
+                      {part.label}
+                      {part.model && (
+                        <span className="provider-model" title={`Model: ${part.model}`}>
+                          {part.model}
+                        </span>
+                      )}
+                    </span>
+                  ))}
                   {!health.provider_healthy && <span className="pill pill-failed">unhealthy</span>}
                 </dd>
               </div>
@@ -123,16 +142,14 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
               </div>
               <div>
                 <dt>Queue</dt>
-                <dd>
-                  {health.queue_backend} · {health.queue_pending} pending
-                </dd>
+                <dd>{health.queue_pending} pending</dd>
               </div>
               <div>
                 <dt>Storage</dt>
                 <dd>
                   {health.serverless ? (
                     <span className="pill pill-ephemeral" title="Serverless instance storage">
-                      ephemeral
+                      temporary
                     </span>
                   ) : (
                     "persistent"
@@ -144,9 +161,6 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
           {error && <p className="sidebar-error">{error}</p>}
         </div>
 
-        <a className="sidebar-link" href={`${API_BASE}/docs`} target="_blank" rel="noreferrer">
-          API reference ↗
-        </a>
       </div>
     </aside>
   );

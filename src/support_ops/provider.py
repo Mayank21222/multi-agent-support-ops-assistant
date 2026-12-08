@@ -606,7 +606,7 @@ class GeminiProvider(StructuredPromptMixin):
             response = self._client.get(
                 f"{self.base_url}/v1beta/models/{self.model}",
                 headers={"x-goog-api-key": self.api_key},
-                timeout=8.0,
+                timeout=4.0,
             )
             if response.status_code in {400, 401, 403, 404}:
                 self._last_error = (

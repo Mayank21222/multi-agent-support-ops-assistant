@@ -328,6 +328,35 @@ of the third option closes the menu and keeps focus on the trigger, and the
 - `npm run build` and `pytest` (78 passed, 2 skipped) verified; serverless guard
   verified with a `SERVERLESS=true` instance.
 
+## 2026-12-08 — Milestone 15: correctness pass across persistence, UI and docs
+
+- **Stale lifecycle fields (real bug):** `Database.upsert_task` treated every
+  `None` as "leave unchanged", so after a clarification was answered — or an
+  approval was decided — the task row kept the old `clarification_question` /
+  `pending_approval_id`. The task list (which reads the row, not the checkpoint)
+  could show a question that was already answered. Nullable lifecycle columns can
+  now be written back to `NULL`; the other columns keep "omit means unchanged".
+  Regression assertions added to the clarification and approval tests.
+- **Evaluation error order:** `/evaluate` now rejects an unavailable provider
+  before the serverless length guard, so asking for Ollama on Vercel explains the
+  real problem instead of telling you to shorten a run you cannot start.
+- **Console:** provider in the sidebar rendered as `Gemini:gemini-2.5-flash`;
+  it now shows the provider name with the model on its own line. Tabs re-fetch
+  when they become visible again (the keep-alive panels used to show stale
+  tasks/jobs/approvals after creating a request). Opening a task from Tasks also
+  carries its user and case into the request tab's context bar.
+- **UI/UX:** Memory no longer fires a 422 for a short user id (it waits for 3
+  characters and says so); New Request explains why Send is disabled; Jobs and
+  Memory tables scroll horizontally on narrow screens; dark-mode text selection
+  is readable; `out_of_scope` has a proper pill style; the status filter includes
+  running and max-steps tasks; and an inline pre-paint script applies the saved
+  theme so dark-mode reloads no longer flash light.
+- **Docs/config:** `.env.example` documents `SERVERLESS`, `MAX_REQUEST_CHARS`
+  and `API_KEYS`; `docs/architecture.md` HLD/LLD now covers trust boundaries,
+  component responsibilities, node contracts, persistence invariants,
+  concurrency/failure handling and the API surface.
+- Verified: `npm run build`, `pytest` (78 passed, 2 skipped), `compileall`.
+
 ## Next
 
 - Add authentication and reviewer roles.

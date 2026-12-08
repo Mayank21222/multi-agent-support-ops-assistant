@@ -30,7 +30,7 @@ const STATUS_OPTIONS = STATUSES.map((value) => ({
       : value.charAt(0).toUpperCase() + value.slice(1).replace(/_/g, " "),
 }));
 
-export default function Jobs() {
+export default function Jobs({ active = true }: { active?: boolean }) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [status, setStatus] = useState<(typeof STATUSES)[number]>("all");
   const [error, setError] = useState<string | null>(null);
@@ -51,8 +51,8 @@ export default function Jobs() {
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (active) void load();
+  }, [load, active]);
 
   async function enqueue() {
     setBusy("enqueue");
@@ -147,34 +147,36 @@ export default function Jobs() {
         <Empty>No job with this status.</Empty>
       ) : (
         <>
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Job</th>
-                <th>Status</th>
-                <th>Attempts</th>
-                <th>Next run</th>
-                <th>Last error</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visible.map((job) => (
-                <tr key={job.job_id}>
-                  <td>
-                    <code>{job.job_type}</code>
-                  </td>
-                  <td>
-                    <StatusPill status={job.status} />
-                  </td>
-                  <td>
-                    {job.attempts} / {job.max_attempts}
-                  </td>
-                  <td title={timestamp(job.next_run_at)}>{relativeTime(job.next_run_at)}</td>
-                  <td className="muted small">{job.last_error ?? "—"}</td>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Job</th>
+                  <th>Status</th>
+                  <th>Attempts</th>
+                  <th>Next run</th>
+                  <th>Last error</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {visible.map((job) => (
+                  <tr key={job.job_id}>
+                    <td>
+                      <code>{job.job_type}</code>
+                    </td>
+                    <td>
+                      <StatusPill status={job.status} />
+                    </td>
+                    <td>
+                      {job.attempts} / {job.max_attempts}
+                    </td>
+                    <td title={timestamp(job.next_run_at)}>{relativeTime(job.next_run_at)}</td>
+                    <td className="muted small">{job.last_error ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
 
           {visible
             .filter((job) => job.attempts_history.length > 0)

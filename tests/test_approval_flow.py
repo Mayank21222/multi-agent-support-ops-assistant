@@ -40,6 +40,8 @@ def test_approval_executes_exactly_one_refund(runtime):
     assert refunds[0]["amount_inr"] == 500.0
     assert refunds[0]["invoice_id"] == "INV-1001"
     assert refunds[0]["task_id"] == view.task_id
+    # Once decided, the task row must drop its pending-approval pointer.
+    assert runtime.db.get_task(view.task_id).pending_approval_id is None
 
 
 def test_rejection_never_executes_refund(runtime):

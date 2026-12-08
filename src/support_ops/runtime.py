@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 import traceback
 from typing import Any
 from uuid import uuid4
@@ -87,6 +88,8 @@ class Runtime:
         )
         self.graph = build_graph(self.deps, checkpointer=self.checkpointer)
         self._graph_lock = threading.RLock()
+        self._provider_health_cache: tuple[float, bool] | None = None
+        self._eval_providers_cache: tuple[float, list[str]] | None = None
 
         if self.settings.queue_backend == "celery":
             from .queue.celery_adapter import CeleryJobQueue
@@ -525,6 +528,10 @@ class Runtime:
         only exists on the machine running it, so a serverless deployment can
         never reach it and must not advertise it.
         """
+        now = time.monotonic()
+        cached = self._eval_providers_cache
+        if cached is not None and (now - cached[0]) < 60.0:
+            return list(cached[1])
         providers = ["rulebased"]
         if self.settings.gemini_api_key:
             providers.append("gemini")
@@ -532,6 +539,7 @@ class Runtime:
             self.settings.ollama_base_url, self.settings.ollama_model
         ):
             providers.append("ollama")
+        self._eval_providers_cache = (now, list(providers))
         return providers
 
     def health(self) -> dict[str, Any]:
@@ -544,9 +552,16 @@ class Runtime:
             counts = {}
         provider_healthy = True
         try:
-            provider_healthy = bool(self.provider.health())
+            now = time.monotonic()
+            cached = self._provider_health_cache
+            if cached is not None and (now - cached[0]) < 30.0:
+                provider_healthy = cached[1]
+            else:
+                provider_healthy = bool(self.provider.health())
+                self._provider_health_cache = (now, provider_healthy)
         except Exception:  # noqa: BLE001
             provider_healthy = False
+            self._provider_health_cache = (time.monotonic(), False)
         return {
             "status": "ok" if db_ok and provider_healthy else "degraded",
             "provider": self.provider.name,

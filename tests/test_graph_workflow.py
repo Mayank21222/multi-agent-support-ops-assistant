@@ -58,6 +58,8 @@ def test_clarification_pauses_and_resumes(runtime):
     assert resumed.task_id == paused.task_id
     assert resumed.status.value == "completed"
     assert "Troubleshooting steps" in resumed.final_response
+    # The answered question must not linger on the persisted task row.
+    assert runtime.db.get_task(paused.task_id).clarification_question is None
 
 
 def test_continuing_unknown_thread_fails(runtime):

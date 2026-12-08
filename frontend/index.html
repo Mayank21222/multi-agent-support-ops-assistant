@@ -3,8 +3,25 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#0f1420" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f4f5f9" />
+    <script>
+      // Apply the saved theme before first paint so a dark-mode reload never
+      // flashes a light console.
+      (function () {
+        try {
+          var stored = localStorage.getItem("theme");
+          var dark = stored
+            ? stored === "dark"
+            : window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (dark) document.documentElement.dataset.theme = "dark";
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", dark ? "#0f1117" : "#f4f5f9");
+        } catch (error) {
+          /* storage or matchMedia unavailable: keep the light default */
+        }
+      })();
+    </script>
     <meta
       name="description"
       content="Reviewer console for a multi-agent support and operations assistant: routing, human approvals, memory and a durable job queue."

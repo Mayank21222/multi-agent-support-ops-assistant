@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { api } from "./api";
-import type { Health, TaskRecord, TaskView } from "./types";
-import Approvals from "./components/Approvals";
-import Guide from "./components/Guide";
-import Evaluation from "./components/Evaluation";
-import Jobs from "./components/Jobs";
-import Memory from "./components/Memory";
-import NewRequest from "./components/NewRequest";
+import type { Health, TaskView } from "./types";
 import Sidebar from "./components/Sidebar";
-import Tasks from "./components/Tasks";
 import { Spinner, relativeTime } from "./components/ui";
-import { IconAlert, IconBolt, IconMoon, IconRefresh, IconServer, IconShield, IconSun } from "./icons";
+import { IconAlert, IconMoon, IconRefresh, IconSun } from "./icons";
 import { ToastProvider } from "./hooks/useToast";
+
+const Guide = lazy(() => import("./components/Guide"));
+const NewRequest = lazy(() => import("./components/NewRequest"));
+const Approvals = lazy(() => import("./components/Approvals"));
+const Tasks = lazy(() => import("./components/Tasks"));
+const Memory = lazy(() => import("./components/Memory"));
+const Jobs = lazy(() => import("./components/Jobs"));
+const Evaluation = lazy(() => import("./components/Evaluation"));
 
 export type Tab = "guide" | "request" | "approvals" | "tasks" | "memory" | "jobs" | "evaluation";
 
@@ -53,8 +54,17 @@ function tabFromHash(): Tab {
   return TAB_IDS.includes(value as Tab) ? (value as Tab) : "request";
 }
 
+function TabFallback() {
+  return (
+    <div className="card" aria-busy="true">
+      <Spinner label="Loading section…" />
+    </div>
+  );
+}
+
 function Console() {
   const [tab, setTab] = useState<Tab>(tabFromHash);
+  const [activated, setActivated] = useState<Set<Tab>>(() => new Set([tabFromHash()]));
   const [health, setHealth] = useState<Health | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [checking, setChecking] = useState(true);
@@ -63,7 +73,6 @@ function Console() {
   const [caseId, setCaseId] = useState("");
   const [task, setTask] = useState<TaskView | null>(null);
   const [approvalCount, setApprovalCount] = useState<number | null>(null);
-  const [recentTasks, setRecentTasks] = useState<TaskRecord[]>([]);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try {
       const stored = localStorage.getItem("theme");
@@ -76,6 +85,10 @@ function Console() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    // Keep the browser chrome (mobile address bar) in step with the console.
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", theme === "dark" ? "#0f1117" : "#f4f5f9");
     try {
       localStorage.setItem("theme", theme);
     } catch {
@@ -90,10 +103,9 @@ function Console() {
 
   const refresh = useCallback(async (silent = false) => {
     if (!silent) setChecking(true);
-    const [healthResult, approvalsResult, tasksResult] = await Promise.allSettled([
+    const [healthResult, approvalsResult] = await Promise.allSettled([
       api<Health>("/health"),
       api<unknown[]>("/approvals/pending"),
-      api<TaskRecord[]>("/tasks?limit=100"),
     ]);
 
     if (healthResult.status === "fulfilled") {
@@ -104,7 +116,6 @@ function Console() {
       setHealthError((healthResult.reason as Error).message);
     }
     setApprovalCount(approvalsResult.status === "fulfilled" ? approvalsResult.value.length : null);
-    setRecentTasks(tasksResult.status === "fulfilled" ? tasksResult.value : []);
     if (!silent) setChecking(false);
     setCheckedAt(new Date());
   }, []);
@@ -117,7 +128,14 @@ function Console() {
 
   useEffect(() => {
     function sync() {
-      setTab(tabFromHash());
+      const next = tabFromHash();
+      setTab(next);
+      setActivated((prev) => {
+        if (prev.has(next)) return prev;
+        const updated = new Set(prev);
+        updated.add(next);
+        return updated;
+      });
     }
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
@@ -125,25 +143,65 @@ function Console() {
 
   const selectTab = useCallback((next: Tab) => {
     setTab(next);
+    setActivated((prev) => {
+      if (prev.has(next)) return prev;
+      const updated = new Set(prev);
+      updated.add(next);
+      return updated;
+    });
     if (window.location.hash !== `#/${next}`) {
       window.history.replaceState(null, "", `#/${next}`);
     }
   }, []);
 
   const section = SECTIONS[tab];
-  const bundledProvider = health?.provider ?? "";
-  const providerName = bundledProvider.replace(/\+(rulebased-fallback)$/, "");
-  const [providerKind, ...providerRest] = providerName.split(":");
-  const providerModel = providerRest.join(":").replace(/\+rulebased-fallback$/, "");
-  const providerDegraded = bundledProvider.endsWith("+rulebased-fallback");
-  const completed = recentTasks.filter((item) => item.status === "completed").length;
-  const waiting = recentTasks.filter(
-    (item) =>
-      item.status === "waiting_for_approval" || item.status === "waiting_for_clarification",
-  ).length;
-  const completionRate = recentTasks.length
-    ? Math.round((completed / recentTasks.length) * 100)
-    : null;
+
+  function renderTab(t: Tab, active: boolean) {
+    switch (t) {
+      case "guide":
+        return <Guide />;
+      case "request":
+        return (
+          <NewRequest
+            userId={userId}
+            caseId={caseId}
+            task={task}
+            onTask={setTask}
+            onUserChange={setUserId}
+            onCaseChange={setCaseId}
+          />
+        );
+      case "approvals":
+        return <Approvals active={active} onDecided={() => void refresh()} />;
+      case "tasks":
+        return (
+          <Tasks
+            active={active}
+            onOpenTask={(next) => {
+              setTask(next);
+              // The request tab reuses the shared context bar, so carry the
+              // task's own user and case across instead of showing another one.
+              setUserId(next.user_id);
+              setCaseId(next.case_id);
+              selectTab("request");
+            }}
+          />
+        );
+      case "memory":
+        return <Memory active={active} userId={userId} onUserChange={setUserId} />;
+      case "jobs":
+        return <Jobs active={active} />;
+      case "evaluation":
+        return (
+          <Evaluation
+            serverless={Boolean(health?.serverless)}
+            providers={health?.eval_providers ?? []}
+          />
+        );
+      default:
+        return null;
+    }
+  }
 
   return (
     <div className="app">
@@ -195,93 +253,23 @@ function Console() {
             </div>
           )}
 
-          <div className="kpis">
-            <button className="kpi" onClick={() => selectTab("approvals")}>
-              <span className="kpi-icon kpi-icon-amber">
-                <IconShield size={18} />
-              </span>
-              <span className="kpi-label">Pending approvals</span>
-              <span className="kpi-value">{approvalCount ?? "—"}</span>
-              <span className="kpi-foot">{approvalCount ? "waiting on a reviewer" : "nothing waiting"}</span>
-            </button>
-
-            <button className="kpi" onClick={() => selectTab("tasks")}>
-              <span className="kpi-icon kpi-icon-indigo">
-                <IconBolt size={18} />
-              </span>
-              <span className="kpi-label">Tasks tracked</span>
-              <span className="kpi-value">{recentTasks.length || "—"}</span>
-              <span className="kpi-foot">
-                {waiting ? `${waiting} in progress` : "no open workflows"}
-              </span>
-            </button>
-
-            <button className="kpi" onClick={() => selectTab("tasks")}>
-              <span className="kpi-icon kpi-icon-green">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M12 7v5l3 2" strokeLinecap="round" />
-                </svg>
-              </span>
-              <span className="kpi-label">Completion</span>
-              <span className="kpi-value">{completionRate === null ? "—" : `${completionRate}%`}</span>
-              <span className="kpi-foot">
-                {completed} of {recentTasks.length || 0} completed
-              </span>
-            </button>
-
-            <div className={`kpi kpi-static ${health?.provider_healthy === false || providerDegraded ? "kpi-warn" : ""}`}>
-              <span className="kpi-icon kpi-icon-slate">
-                <IconServer size={18} />
-              </span>
-              <span className="kpi-label">Provider</span>
-              <span className="kpi-value kpi-value-sm" title={bundledProvider}>
-                {providerKind || "offline"}
-                {providerModel ? <span className="kpi-model">{providerModel}</span> : null}
-              </span>
-              <span className="kpi-foot">
-                {health ? (health.provider_healthy ? "healthy" : "unhealthy") : "no API connection"}
-                {health?.serverless ? " · serverless" : ""}
-              </span>
-            </div>
-          </div>
-
-          <section
-            key={tab}
-            className="panel panel-enter"
-            id={`panel-${tab}`}
-            role="tabpanel"
-            aria-labelledby={`nav-${tab}`}
-          >
-            {tab === "guide" && <Guide />}
-            {tab === "request" && (
-              <NewRequest
-                userId={userId}
-                caseId={caseId}
-                task={task}
-                onTask={setTask}
-                onUserChange={setUserId}
-                onCaseChange={setCaseId}
-              />
-            )}
-            {tab === "approvals" && <Approvals onDecided={() => void refresh()} />}
-            {tab === "tasks" && (
-              <Tasks
-                onOpenTask={(next) => {
-                  setTask(next);
-                  selectTab("request");
-                }}
-              />
-            )}
-            {tab === "memory" && <Memory userId={userId} onUserChange={setUserId} />}
-            {tab === "jobs" && <Jobs />}
-            {tab === "evaluation" && (
-              <Evaluation
-                serverless={Boolean(health?.serverless)}
-                providers={health?.eval_providers ?? []}
-              />
-            )}
-          </section>
+          {TAB_IDS.map((t) => {
+            if (!activated.has(t)) return null;
+            const active = t === tab;
+            return (
+              <section
+                key={t}
+                className="panel panel-enter"
+                id={`panel-${t}`}
+                role="tabpanel"
+                aria-labelledby={`nav-${t}`}
+                aria-hidden={!active}
+                style={active ? undefined : { display: "none" }}
+              >
+                <Suspense fallback={<TabFallback />}>{renderTab(t, active)}</Suspense>
+              </section>
+            );
+          })}
 
           <footer className="footer">
             <span>

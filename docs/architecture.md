@@ -212,33 +212,144 @@ broker can deliver a message more than once.
 
 ## 11. High-level design (HLD)
 
-Components:
-- **UI (React SPA)**: reviewer console, static files, HTTP client only.
-- **API (FastAPI)**: routes, validation, dependency injection.
-- **Runtime**: composition root; owns DB, memory, provider, toolbox, graph, queue.
-- **Graph (LangGraph)**: supervisor + workers + approval gate; checkpointed in SQLite/Postgres.
-- **Toolbox**: trusted policy enforcement for refunds, billing, KB.
-- **Database (SQLite/Postgres)**: business tables, approvals, memory, jobs.
-- **Queue**: durable job execution with retries/idempotency.
-- **Provider**: pluggable LLM interface (rule-based, Gemini, Ollama).
+### Context and trust boundaries
 
-Data flow: Request → validate_input → supervisor → worker → validate_result → (approval gate?) → finalize → memory_update → response. Approvals pause via interrupt and resume via Command.
+```text
+Browser (untrusted)
+   │  HTTPS, JSON only
+   ▼
+Edge / static host ──/api/*──▶ FastAPI (trusted) ──▶ Runtime ──▶ Graph / Queue
+   │                                                          │
+   └──/*──▶ React bundle (no secrets)                          ├─▶ SQLite (business data)
+                                                               ├─▶ SQLite/Postgres (checkpoints)
+                                                               └─▶ Provider (Gemini / Ollama / rule-based)
+```
+
+The browser only speaks HTTP. It never receives the model key, the refund
+threshold, SQL, or checkpointer handles. FastAPI is the trust boundary:
+Pydantic validates every body, optional API-key auth is compared in constant
+time, and domain errors are mapped to 404/409/500. `Runtime` is the composition
+root; `Toolbox` re-checks policy for itself, so a compromised worker result
+cannot execute a refund.
+
+### Components and responsibilities
+
+| Layer | Owns | Must never do |
+| --- | --- | --- |
+| React console | Rendering, form validation hints, reviewer decisions | Decide policy or mutate state locally |
+| FastAPI | Routes, validation, auth, CORS, error mapping | Contain workflow logic |
+| Runtime | Wiring (DB, memory, provider, toolbox, graph, queue), lifecycle | Route requests itself |
+| Graph | Supervisor routing, workers, approval gate, memory write | Execute refunds without the tool guard |
+| Toolbox | Refund arithmetic, invoice ownership, KB lookup, case notes | Trust model output as authorization |
+| Database | Tasks, events, approvals, refunds, memory, jobs, attempts | Store model prompts or API keys |
+| Provider | Structured routing/intent output | Decide approval thresholds |
+
+### Request data flow
+
+1. `POST /tasks` validates `user_id`, message length and optional `case_id`.
+2. `Runtime` inserts a task row, builds initial state and invokes the graph under
+   a process-wide lock (SQLite + one checkpointer).
+3. `validate_input` enforces length/blank guards → `supervisor` returns a
+   schema-validated `RoutingDecision`; invalid model JSON falls back to the
+   deterministic router with a logged `fallback` flag.
+4. The chosen worker calls read tools and, for refunds, only *prepares* a
+   proposal. `validate_result` validates the `WorkerResult` before state accepts
+   it and decides retry/continue vs. terminal.
+5. A refund above `REFUND_AUTO_APPROVAL_LIMIT_INR` goes to `approval_gate`, a
+   side-effect-free node that calls `interrupt()`; resuming replays it once and
+   routes to `execute_refund` or `cancel_refund`.
+6. `finalize` composes the answer and sets `clarification_question` only while
+   the task is waiting; `memory_update` persists fact candidates, then the graph
+   ends.
+7. `Runtime` projects the checkpoint onto the task row and returns `TaskView`
+   (status, route, worker, execution log, worker results, approval, memory used).
+
+### Deployment topologies
+
+- **Vercel (live demo):** one project, two services — Vite static `web` and
+  FastAPI function `api`; `/api/*` is rewritten to the service. SQLite lives in
+  `/tmp`, the in-process worker is disabled, and evaluation is capped because a
+  request cannot outlive the platform timeout.
+- **Docker Compose:** API + volume for SQLite + nginx serving the built console.
+- **Split:** API on Render/Fly with a persistent volume, console on any static
+  host; `CORS_ALLOW_ORIGINS` must name the console origin.
+
+### Non-functional decisions
+
+- **Durability:** SQLite in WAL mode, `busy_timeout=30s`, writes serialised by a
+  lock; LangGraph checkpoints are a separate file keyed by `thread_id`.
+- **Idempotency:** refund ids and job ids are derived from stable inputs, so a
+  replay returns the existing row instead of duplicating a side effect.
+- **Honesty:** `/health` reports the provider actually in use, whether it is
+  healthy, whether storage is ephemeral, and which evaluation providers can run
+  here; unavailable providers are rejected by `/evaluate`, not silently swapped.
+- **Observability:** structured events per task (`task_events`) plus an in-state
+  execution log the console renders step by step.
 
 ## 12. Low-level design (LLD)
 
-- `WorkflowState` TypedDict with reducers for audit lists.
-- `GraphDeps` dataclass injected into nodes via partial.
-- `Toolbox` methods: lookup_customer, check_billing, prepare_refund, execute_refund, troubleshoot, add_case_note.
-- `Database` repositories: tasks, events, memory, approvals, refunds, case notes, jobs, attempts.
-- `MemoryService` scopes: user (case_id=None) and case (case_id).
-- `Runtime` methods: run_task, decide_approval, remember/recall, enqueue_job, run_due_jobs, health.
-- Checkpointer: SqliteSaver/PostgresSaver keyed by thread_id.
-- Queue: SQLiteJobQueue with BEGIN IMMEDIATE claiming; CeleryJobQueue adapter.
+### State model (`WorkflowState`)
 
-Deployment: one Vercel project with two services (Vite static console + FastAPI
-function, `/api/*` routed to the backend); Docker Compose runs the API with a
-persistent volume plus nginx serving the console; Render hosts the API alone
-when split. The console's API origin is a Vite build-time value
-(`VITE_API_BASE`). On serverless, SQLite is redirected to `/tmp` and the queue
-worker is disabled because instances are ephemeral and the filesystem is
-read-only elsewhere.
+Identity (`task_id`, `thread_id`, `trace_id`, `user_id`, `case_id`), lifecycle
+(`status`, `step_count`, `max_steps`, `clarification_count`, `turn`), approval
+fields (`approval_id`, `pending_action`, `approval_decision`) and response fields
+(`final_response`, `clarification_question`, `provider`). Audit lists
+(`execution_log`, `worker_results`, `route_history`, `errors`, `facts_learned`,
+`conversation`) use `Annotated[list, operator.add]`, so a node appends instead of
+overwriting. Scalar fields are last-write-wins inside a turn.
+
+### Nodes and contracts
+
+| Node | Reads | Writes | Side effects |
+| --- | --- | --- | --- |
+| `validate_input` | request | errors, status | none |
+| `supervisor` | request, memory, route history | `route`, `route_history`, `execution_log` | memory read only |
+| `billing_worker` | route, customer/invoice tools | `worker_results` | approval row (prepare only) |
+| `technical_worker` | request, KB tool | `worker_results` | none |
+| `validate_result` | last worker result | retry/continue, errors | none |
+| `approval_gate` | `approval_id` | `approval_decision` | **none** (safe to replay) |
+| `execute_refund` | decision, proposal | actions, status | one guarded refund |
+| `cancel_refund` | decision | actions, status | rejection row |
+| `clarify` | clarification question | status | none |
+| `finalize` | worker results | `status`, `final_response` | none |
+| `memory_update` | facts learned | memory list | scoped fact upsert |
+
+The graph is compiled once at startup; `finalize → memory_update → END` and
+`clarify → END` are the only static edges. Everything else is an explicit
+`Command(goto=...)`, so the supervisor is the single router.
+
+### Persistence invariants
+
+- `tasks.task_id` and `approvals.approval_id` are primary keys; approvals are
+  inserted with `INSERT OR IGNORE` and decided with a conditional update that
+  only rewrites rows still in `pending` (a second decision is a 409).
+- Nullable lifecycle fields (`route`, `worker`, `clarification_question`,
+  `pending_approval_id`) can be updated **back to NULL**, so a resumed or
+  completed task never keeps a stale clarification or approval pointer. Other
+  columns follow "omit means unchanged".
+- Memory is unique per `(user_id, scope, key)`; `scope=''` is user scope and
+  `scope=<case_id>` never leaks into another case.
+- Jobs use a unique `idempotency_key`, `BEGIN IMMEDIATE` claiming, and an
+  attempts table for audit; failures move to `pending` with exponential backoff
+  or to `dead_letter` once `max_attempts` is reached.
+
+### Concurrency and failure handling
+
+- Graph invocation is guarded by an `RLock` per process: one workflow step at a
+  time, which keeps the synchronous SQLite checkpointer consistent.
+- A graph exception marks the task `failed` with a category, records a
+  `graph_error` event, and returns a non-2xx error that never claims the action
+  completed.
+- Approval resume first verifies the thread is actually paused at
+  `approval_gate`; otherwise it returns 409 rather than resuming a stale state.
+- Health checks are cached (provider 30s, evaluation providers 60s) so polling
+  the console does not repeatedly call the model provider.
+
+### API surface
+
+`GET /health`, `POST/GET /tasks`, `GET /tasks/{id}`, `GET /tasks/{id}/history`,
+`POST /tasks/{id}/continue`, `GET /approvals/pending`, `GET /approvals`,
+`POST /approvals/{id}/decision`, `GET/POST/DELETE /memory/{user_id}`,
+`POST/GET /jobs`, `GET /jobs/{id}`, `POST /jobs/run-due`, `POST /evaluate`.
+Responses mirror `schemas.py`, which is also the TypeScript contract in
+`frontend/src/types.ts`.

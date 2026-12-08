@@ -3,7 +3,7 @@ import { api } from "../api";
 import type { TaskView } from "../types";
 import { useToast } from "../hooks/useToast";
 import TaskCard from "./TaskCard";
-import { Card, ErrorBanner, Labeled, Spinner } from "./ui";
+import { Card, ErrorBanner, Labeled, Spinner, StatusPill } from "./ui";
 
 const EXAMPLES: { label: string; text: string }[] = [
   { label: "Technical", text: "The mobile app crashes every time I open the sync screen." },
@@ -55,32 +55,87 @@ export default function NewRequest({ userId, caseId, task, onTask, onUserChange,
   }
 
   return (
-    <div className="split">
+    <div className="chat-shell">
       <Card>
-        <div className="form">
-          <div className="row row-tight">
-            <Labeled label="User id" hint="owner of the task and memory scope">
-              <input value={userId} onChange={(event) => onUserChange(event.target.value)} />
-            </Labeled>
-            <Labeled label="Case id" hint="optional — scopes case memory">
-              <input
-                value={caseId}
-                onChange={(event) => onCaseChange(event.target.value)}
-                placeholder="CASE-1042"
-              />
-            </Labeled>
+        <div className="chat-context" aria-label="Conversation context">
+          <Labeled label="User" hint="who is asking">
+            <input value={userId} onChange={(event) => onUserChange(event.target.value)} />
+          </Labeled>
+          <Labeled label="Case" hint="optional">
+            <input
+              value={caseId}
+              onChange={(event) => onCaseChange(event.target.value)}
+              placeholder="CASE-1042"
+            />
+          </Labeled>
+          <span className="muted small chat-context-note">
+            {userId.trim().length < 3
+              ? "User id needs at least 3 characters before you can send."
+              : "Set once — reused for every message below."}
+          </span>
+        </div>
+
+        <div className="chat-thread" aria-live="polite">
+          {!task ? (
+            <div className="chat-empty">
+              <p className="muted">
+                Type a customer message below, or tap an example. The assistant replies here and
+                shows every step it takes.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="chat-bubble chat-user">
+                <span className="chat-who">You</span>
+                <p>{task.request}</p>
+              </div>
+              <div className="chat-bubble chat-assistant">
+                <div className="chat-assistant-head">
+                  <span className="chat-who">Assistant</span>
+                  <StatusPill status={task.status} />
+                </div>
+                {task.final_response && <p className="chat-answer">{task.final_response}</p>}
+                <TaskCard task={task} onUpdate={(updated) => onTask(updated)} />
+                <div className="form-actions">
+                  <button className="btn btn-quiet" onClick={() => onTask(null)}>
+                    Start a new request
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        <ErrorBanner message={error} />
+
+        <div className="chat-composer">
+          <div className="example-chips" role="group" aria-label="Example prompts">
+            {EXAMPLES.map((example) => (
+              <button
+                key={example.label}
+                type="button"
+                className="chip"
+                onClick={() => setMessage(example.text)}
+                title={example.text}
+              >
+                {example.label}
+              </button>
+            ))}
           </div>
-          <Labeled label="Request">
+
+          <Labeled label="Message">
             <textarea
-              rows={5}
+              rows={3}
               value={message}
               onChange={(event) => setMessage(event.target.value)}
               placeholder="Describe the customer's problem or the action you want to take."
+              aria-invalid={!message.trim()}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void submit();
               }}
             />
           </Labeled>
+
           <div className="form-actions">
             <button
               className="btn btn-primary"
@@ -88,7 +143,7 @@ export default function NewRequest({ userId, caseId, task, onTask, onUserChange,
               disabled={!canSubmit}
               aria-busy={busy}
             >
-              {busy ? <Spinner label="Routing…" /> : "Send to supervisor"}
+              {busy ? <Spinner label="Routing…" /> : "Send"}
             </button>
             <button
               className="btn btn-quiet"
@@ -97,40 +152,15 @@ export default function NewRequest({ userId, caseId, task, onTask, onUserChange,
             >
               Clear
             </button>
-            <span className="muted small">⌘/Ctrl + Enter sends</span>
+            <span className="muted small">
+              {userId.trim().length < 3
+                ? "Add a user id (3+ characters) to send."
+                : !message.trim()
+                  ? "Type a message or tap an example."
+                  : "⌘/Ctrl + Enter sends"}
+            </span>
           </div>
         </div>
-
-        <ErrorBanner message={error} />
-
-        {task && (
-          <>
-            <hr />
-            <TaskCard task={task} onUpdate={(updated) => onTask(updated)} />
-            <div className="form-actions">
-              <button className="btn btn-quiet" onClick={() => onTask(null)}>
-                Start a new request
-              </button>
-            </div>
-          </>
-        )}
-      </Card>
-
-      <Card title="Try these" subtitle="Each prompt exercises a different guardrail.">
-        <ul className="examples">
-          {EXAMPLES.map((example) => (
-            <li key={example.label}>
-              <button
-                className="example"
-                onClick={() => setMessage(example.text)}
-                title="Use this prompt"
-              >
-                <span className="example-label">{example.label}</span>
-                <span className="example-text">{example.text}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
       </Card>
     </div>
   );

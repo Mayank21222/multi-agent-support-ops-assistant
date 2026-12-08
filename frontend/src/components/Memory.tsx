@@ -12,9 +12,11 @@ import {
   relativeTime,
 } from "./ui";
 
-export default function Memory({ userId, onUserChange }: {
+export default function Memory({ userId, onUserChange, active = true }: {
   userId: string;
   onUserChange: (value: string) => void;
+  /** Re-fetch when the tab becomes visible; the panel itself stays mounted. */
+  active?: boolean;
 }) {
   const [allScopes, setAllScopes] = useState(true);
   const [facts, setFacts] = useState<MemoryFact[]>([]);
@@ -28,7 +30,13 @@ export default function Memory({ userId, onUserChange }: {
   const toast = useToast();
 
   const load = useCallback(async () => {
-    if (userId.trim().length < 1) return;
+    // The API requires a 3+ character user id; asking with a shorter one only
+    // produces a 422 that would masquerade as a memory error.
+    if (userId.trim().length < 3) {
+      setFacts([]);
+      setError(null);
+      return;
+    }
     setLoading(true);
     try {
       setFacts(
@@ -45,9 +53,10 @@ export default function Memory({ userId, onUserChange }: {
   }, [userId, allScopes]);
 
   useEffect(() => {
+    if (!active) return;
     const timer = window.setTimeout(() => void load(), 250);
     return () => window.clearTimeout(timer);
-  }, [load]);
+  }, [load, active]);
 
   async function save() {
     setBusy("save");
@@ -92,7 +101,7 @@ export default function Memory({ userId, onUserChange }: {
   return (
     <Card
       title="Persistent memory"
-      subtitle="SQLite is authoritative. Case-scoped facts are never returned to another case."
+      subtitle="Facts are stored per user and per case, and never leak across cases."
       actions={
         <button className="btn" onClick={() => void load()} disabled={loading}>
           {loading ? <Spinner /> : "Refresh"}
@@ -100,7 +109,10 @@ export default function Memory({ userId, onUserChange }: {
       }
     >
       <div className="row">
-        <Labeled label="User id" hint="3+ characters">
+        <Labeled
+          label="User id"
+          hint={userId.trim().length < 3 ? "needs 3+ characters" : "3+ characters"}
+        >
           <input value={userId} onChange={(event) => onUserChange(event.target.value)} />
         </Labeled>
         <label className="checkbox">
@@ -128,30 +140,32 @@ export default function Memory({ userId, onUserChange }: {
             {facts.length} fact{facts.length === 1 ? "" : "s"} · {userFacts.length} at user scope ·{" "}
             {caseFacts.length} at case scope
           </div>
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Key</th>
-                <th>Value</th>
-                <th>Scope</th>
-                <th>Category</th>
-                <th>Updated</th>
-              </tr>
-            </thead>
-            <tbody>
-              {facts.map((fact) => (
-                <tr key={fact.fact_id}>
-                  <td>
-                    <code>{fact.key}</code>
-                  </td>
-                  <td>{fact.value}</td>
-                  <td>{fact.case_id ?? "user"}</td>
-                  <td>{fact.category}</td>
-                  <td title={fact.updated_at}>{relativeTime(fact.updated_at)}</td>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Key</th>
+                  <th>Value</th>
+                  <th>Scope</th>
+                  <th>Category</th>
+                  <th>Updated</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {facts.map((fact) => (
+                  <tr key={fact.fact_id}>
+                    <td>
+                      <code>{fact.key}</code>
+                    </td>
+                    <td>{fact.value}</td>
+                    <td>{fact.case_id ?? "user"}</td>
+                    <td>{fact.category}</td>
+                    <td title={fact.updated_at}>{relativeTime(fact.updated_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
 

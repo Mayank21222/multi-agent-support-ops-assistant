@@ -197,7 +197,16 @@ class Database:
                 "step_count",
                 "max_steps",
             }
-            updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
+            # Nullable lifecycle fields must be updatable back to NULL: a task
+            # that resumes from a clarification (or finishes after an approval)
+            # clears them in state, and a stale value in SQLite would leak into
+            # the task list. Other fields keep the "omit means unchanged" rule.
+            clearable = {"route", "worker", "clarification_question", "pending_approval_id"}
+            updates = {
+                k: v
+                for k, v in fields.items()
+                if k in allowed and (v is not None or k in clearable)
+            }
             if updates:
                 assignments = ", ".join(f"{k}=?" for k in updates)
                 values = list(updates.values())

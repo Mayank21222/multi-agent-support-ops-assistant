@@ -119,7 +119,6 @@ export default function TaskCard({ task, onUpdate }: {
         <code className="task-id">{task.task_id}</code>
         <CopyButton value={task.task_id} label="Copy task id" />
         <span className="muted small">
-          user {task.user_id} · case {task.case_id} · provider {task.provider} ·{" "}
           <time dateTime={task.created_at} title={timestamp(task.created_at)}>
             {relativeTime(task.created_at)}
           </time>
@@ -127,7 +126,6 @@ export default function TaskCard({ task, onUpdate }: {
       </div>
 
       <div className="metrics">
-        <Metric label="Status" value={pretty(task.status)} />
         <Metric label="Route" value={pretty(task.route)} />
         <Metric label="Worker" value={pretty(task.worker)} />
         <Metric label="Steps" value={`${task.step_count} / ${task.max_steps}`} />
@@ -229,8 +227,12 @@ export default function TaskCard({ task, onUpdate }: {
       )}
 
       {task.execution_log.length > 0 && (
-        <details open={task.execution_log.length <= 6}>
+        <details open={task.execution_log.length <= 8}>
           <summary>Execution log ({task.execution_log.length} steps)</summary>
+          <p className="muted small log-context">
+            user <code>{task.user_id}</code> · case <code>{task.case_id || "—"}</code> · provider{" "}
+            <code>{task.provider}</code>
+          </p>
           <ol className="timeline">
             {task.execution_log.map((entry, index) => {
               const node = String(entry.node ?? entry.actor ?? "system");

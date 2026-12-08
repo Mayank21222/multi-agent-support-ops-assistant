@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { EvaluationSummary } from "../types";
 import { useToast } from "../hooks/useToast";
-import { Card, CopyButton, ErrorBanner, Notice, Select, Spinner } from "./ui";
+import { Card, ErrorBanner, Notice, Select, Spinner } from "./ui";
 
 const SERVERLESS_LIMIT = 5;
 
@@ -69,7 +69,12 @@ export default function Evaluation({
   serverless: boolean;
   providers: string[];
 }) {
-  const available = providers.length > 0 ? providers : ["rulebased"];
+  // Memoised so the fallback array keeps a stable identity; otherwise the
+  // effect below re-runs on every render.
+  const available = useMemo(
+    () => (providers.length > 0 ? providers : ["rulebased"]),
+    [providers],
+  );
   const [provider, setProvider] = useState("rulebased");
   const [limitInput, setLimitInput] = useState(serverless ? String(SERVERLESS_LIMIT) : "0");
   const [busy, setBusy] = useState(false);
@@ -99,10 +104,6 @@ export default function Evaluation({
   const effectiveLimit = serverless
     ? Math.min(Math.max(limit || SERVERLESS_LIMIT, 1), SERVERLESS_LIMIT)
     : Math.min(limit, 200);
-  const cliCommand =
-    `GEMINI_MIN_INTERVAL_SECONDS=6 .venv/bin/python -m support_ops.evaluation.runner ` +
-    `--provider ${provider}`;
-
   async function run() {
     setBusy(true);
     setError(null);
@@ -131,10 +132,9 @@ export default function Evaluation({
     >
       {serverless && (
         <Notice tone="warn">
-          <strong>This deployment is serverless.</strong> A request cannot run the full 41-task
-          suite within the platform's function timeout, so the run is capped at {SERVERLESS_LIMIT}{" "}
-          tasks (and the API refuses larger limits). For real numbers, run the suite from the CLI
-          and commit the generated report.
+          <strong>This hosted demo runs a small sample.</strong> A full run of all 41 tasks is
+          capped at {SERVERLESS_LIMIT} here. For complete numbers, run the suite from the
+          repository.
         </Notice>
       )}
 
@@ -169,15 +169,9 @@ export default function Evaluation({
         </button>
       </div>
 
-      <div className="cli-hint">
-        <p className="muted small">
-          Full run from the repository (Gemini needs pacing to stay under the free-tier RPM quota):
-        </p>
-        <pre className="command">
-          {cliCommand}
-          <CopyButton value={cliCommand} label="Copy command" />
-        </pre>
-      </div>
+      <p className="muted small">
+        For a full run of all 41 tasks, use the evaluation runner from the repository.
+      </p>
 
       <ErrorBanner message={error} />
 
@@ -212,7 +206,7 @@ export default function Evaluation({
               JSON: <code>{summary.report_paths.json}</code>
               <br />
               Markdown: <code>{summary.report_paths.markdown}</code>
-              {serverless && " (written inside the function instance · ephemeral)"}
+              {serverless && " (stored on this instance · may be cleared)"}
             </p>
           </div>
           {showRaw && <pre className="json">{JSON.stringify(summary.metrics, null, 2)}</pre>}

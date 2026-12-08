@@ -16,7 +16,11 @@ import {
   timestamp,
 } from "./ui";
 
-export default function Approvals({ onDecided }: { onDecided?: () => void }) {
+export default function Approvals({ onDecided, active = true }: {
+  onDecided?: () => void;
+  /** Re-fetch when the tab becomes visible; the panel itself stays mounted. */
+  active?: boolean;
+}) {
   const [pending, setPending] = useState<Approval[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -39,8 +43,8 @@ export default function Approvals({ onDecided }: { onDecided?: () => void }) {
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (active) void load();
+  }, [load, active]);
 
   async function decide(approval: Approval, decision: "approve" | "reject") {
     setBusy(approval.approval_id);
@@ -77,7 +81,7 @@ export default function Approvals({ onDecided }: { onDecided?: () => void }) {
   return (
     <Card
       title="Pending approvals"
-      subtitle="High-value refunds stop at a LangGraph interrupt() and never execute without a reviewer decision."
+      subtitle="High-value refunds pause for a human reviewer and never execute without an explicit decision."
       actions={
         <>
           <span className="muted small">{pending.length} waiting</span>
