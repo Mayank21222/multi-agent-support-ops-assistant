@@ -6,9 +6,9 @@ from datetime import datetime
 
 import pytest
 
-from support_ops.config import Settings
-from support_ops.runtime import Runtime
-from support_ops.utils import utcnow
+from app.config import Settings
+from app.runtime import Runtime
+from app.utils import utcnow
 
 
 def make_runtime(tmp_path, **overrides) -> Runtime:

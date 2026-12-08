@@ -6,14 +6,14 @@
       "framework": "vite"
     },
     "api": {
-      "root": ".",
+      "root": "backend/",
       "framework": "fastapi",
-      "entrypoint": "api.index:app",
+      "entrypoint": "index:app",
       "functions": {
-        "api/index.py": {
+        "index.py": {
           "maxDuration": 60,
           "memory": 1024,
-          "includeFiles": "{src/**,data/**}"
+          "includeFiles": "{app/**,data/**}"
         }
       }
     }

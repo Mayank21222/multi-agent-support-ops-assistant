@@ -6,34 +6,34 @@ NPM ?= npm
 install:
 	python3 -m venv .venv
 	$(PY) -m pip install -U pip
-	$(PY) -m pip install -e ".[dev]"
+	$(PY) -m pip install -e "./backend[dev]"
 
 install-web:
 	$(NPM) --prefix frontend install
 
 test:
-	$(PY) -m pytest
+	$(PY) -m pytest backend
 
 lint:
-	$(PY) -m ruff check .
+	$(PY) -m ruff check backend
 
 eval:
-	$(PY) -m support_ops.evaluation.runner --provider rulebased
+	PYTHONPATH=backend $(PY) -m app.evaluation.runner --provider rulebased
 
 eval-ollama:
-	$(PY) -m support_ops.evaluation.runner --provider ollama
+	PYTHONPATH=backend $(PY) -m app.evaluation.runner --provider ollama
 
 eval-gemini:
-	$(PY) -m support_ops.evaluation.runner --provider gemini
+	PYTHONPATH=backend $(PY) -m app.evaluation.runner --provider gemini
 
 demo:
-	$(PY) -m support_ops.demo
+	PYTHONPATH=backend $(PY) -m app.demo
 
 demo-gemini:
-	$(PY) -m support_ops.demo --provider gemini
+	PYTHONPATH=backend $(PY) -m app.demo --provider gemini
 
 api:
-	$(PY) -m uvicorn support_ops.api.app:create_app --factory --reload --port 8000
+	PYTHONPATH=backend $(PY) -m uvicorn app.main:create_app --factory --reload --port 8000
 
 # Vite dev server on http://localhost:5173, proxying /api to the service above.
 web:

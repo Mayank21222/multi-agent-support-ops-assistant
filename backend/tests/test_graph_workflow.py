@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from support_ops.config import Settings
-from support_ops.runtime import Runtime
-from support_ops.schemas import TaskCreateRequest
+from app.config import Settings
+from app.runtime import Runtime
+from app.schemas import TaskCreateRequest
 
 
 @pytest.mark.parametrize(
@@ -63,7 +63,7 @@ def test_clarification_pauses_and_resumes(runtime):
 
 
 def test_continuing_unknown_thread_fails(runtime):
-    from support_ops.runtime import NotFoundError
+    from app.runtime import NotFoundError
 
     with pytest.raises(NotFoundError):
         runtime.run_task(user_id="cust_001", message="hello", thread_id="thread_missing")
@@ -121,7 +121,7 @@ def test_refund_above_invoice_amount_fails_safely(runtime):
 
 
 def test_invalid_model_output_falls_back_to_deterministic_router(runtime):
-    from support_ops.provider import RoutingContext, RuleBasedProvider
+    from app.provider import RoutingContext, RuleBasedProvider
 
     class BrokenProvider(RuleBasedProvider):
         name = "broken-model"

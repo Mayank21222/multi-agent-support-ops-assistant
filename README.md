@@ -40,8 +40,8 @@ graph and persistence layers.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install -e ".[dev]"
-.venv/bin/python -m support_ops.demo
+.venv/bin/python -m pip install -e "./backend[dev]"
+.venv/bin/python -m app.demo
 ```
 
 The demo runs, in order:
@@ -61,10 +61,10 @@ Gemini key, or a local Ollama model:
 
 ```bash
 export GEMINI_API_KEY="your-free-tier-key"   # https://aistudio.google.com/apikey
-.venv/bin/python -m support_ops.demo --provider gemini
+.venv/bin/python -m app.demo --provider gemini
 
 ollama pull qwen2.5:7b
-.venv/bin/python -m support_ops.demo --provider auto
+.venv/bin/python -m app.demo --provider auto
 ```
 
 `auto` tries Gemini when a key is configured, then local Ollama, then the
@@ -172,8 +172,10 @@ the graph small makes routing accuracy, state, and failure modes testable.
 - React + TypeScript reviewer console (Vite) with five sections: **Guide**,
   **New request**, **Approvals**, **Activity** and **Evaluation**. Activity is
   one timeline of every request and approval decision with totals at the top;
-  any row opens the request's execution log. It is a static SPA and a thin HTTP
-  client; no workflow logic is duplicated in the browser. See
+  any row opens the request's execution log. Each reply includes a pipeline
+  strip with per-stage timings and a step log, and the conversation survives a
+  reload (New session clears it). It is a static SPA and a thin HTTP client; no
+  workflow logic is duplicated in the browser. See
   [`frontend/`](frontend) and [`docs/deployment.md`](docs/deployment.md).
 - Optional free-tier Google Gemini provider, local Ollama, and a transparent
   fallback wrapper. The provider actually used is always recorded.
@@ -197,23 +199,23 @@ a free-tier Gemini API key, local Ollama, or neither (deterministic baseline).
 git clone <your-repo-url> "Agent orchestration"
 cd "Agent orchestration"
 python3 -m venv .venv
-.venv/bin/python -m pip install -e ".[dev]"
-cp .env.example .env          # optional; defaults work
+.venv/bin/python -m pip install -e "./backend[dev]"
+cp backend/.env.example backend/.env   # optional; defaults work
 ```
 
 If your shell does not resolve the package after an editable install, use:
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest
+PYTHONPATH=backend .venv/bin/python -m pytest
 ```
 
-or add `src` to the virtualenv path. The project itself never requires that
+or add `backend` to the virtualenv path. The project itself never requires that
 workaround when installed normally.
 
 ### Run the API
 
 ```bash
-.venv/bin/python -m uvicorn support_ops.api.app:create_app --factory --reload --port 8000
+.venv/bin/python -m uvicorn app.main:create_app --factory --reload --port 8000
 ```
 
 Open http://localhost:8000/docs for the interactive OpenAPI schema.
@@ -289,7 +291,7 @@ LLM_PROVIDER=auto OLLAMA_BASE_URL=http://ollama:11434 docker compose up -d api w
 
 ## Configuration
 
-All settings are environment variables (see `.env.example`).
+All settings are environment variables (see `backend/.env.example`).
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -301,7 +303,7 @@ All settings are environment variables (see `.env.example`).
 | `REFUND_AUTO_APPROVAL_LIMIT_INR` | `100` | Illustrative threshold; above this a human must approve. |
 | `MAX_WORKFLOW_STEPS` | `8` | Hard step budget. |
 | `MAX_CLARIFICATIONS` | `1` | Clarification budget. |
-| `DATABASE_PATH` | `var/support_ops.db` | SQLite business data. |
+| `DATABASE_PATH` | `var/support_ops.db` | SQLite business data (under `backend/`). |
 | `CHECKPOINT_PATH` | `var/checkpoints.db` | LangGraph checkpoints. |
 | `CHECKPOINT_BACKEND` | `sqlite` | `sqlite` or `postgres`. |
 | `QUEUE_BACKEND` | `sqlite` | `sqlite` or `celery`. |
@@ -394,9 +396,9 @@ database and a clean business-state snapshot, so earlier refunds cannot change
 later expectations.
 
 ```bash
-.venv/bin/python -m support_ops.evaluation.runner --provider rulebased
-.venv/bin/python -m support_ops.evaluation.runner --provider ollama
-.venv/bin/python -m support_ops.evaluation.runner --provider gemini
+.venv/bin/python -m app.evaluation.runner --provider rulebased
+.venv/bin/python -m app.evaluation.runner --provider ollama
+.venv/bin/python -m app.evaluation.runner --provider gemini
 ```
 
 Reports are written to `reports/evaluation_<provider>_<timestamp>.json` and
@@ -488,7 +490,7 @@ The local queue is a real durable queue for one machine, not a toy sleep loop:
 - A background thread processes due jobs when `QUEUE_START_WORKER=true`.
 
 `CeleryJobQueue` keeps the same idempotency key and mirrors status into SQLite
-for inspection. It requires `pip install -e ".[queue]"` and Redis; it is not
+for inspection. It requires `pip install -e "./backend[queue]"` and Redis; it is not
 exercised by the default tests. Exactly-once delivery is not claimed — handlers
 must be idempotent.
 
@@ -521,7 +523,7 @@ state leaked between independent test cases.
 (`Database.clear_business_tables()` on the temporary evaluation database), and
 the runner asserts the expected result per task. Checkpoints are separate and
 task ids are unique. This made the baseline reproducible and is covered by
-`tests/test_evaluation.py`.
+`backend/tests/test_evaluation.py`.
 
 A second real issue was the approval replay hazard described above: preparing
 and interrupting in the same node risks creating a second approval when
@@ -533,32 +535,35 @@ entirely.
 ## Project layout
 
 ```text
-src/support_ops/
-  api/app.py            FastAPI routes and dependency wiring
-  graph/build.py        StateGraph assembly
-  graph/nodes.py        supervisor, workers, approval gate, finalization
-  graph/state.py        typed workflow state + reducers
-  runtime.py            provider selection, graph invocation, persistence
-  db.py                 SQLite schema and repositories
-  tools.py              synthetic read/refund/note tools + policy checks
-  provider.py           rule-based, Gemini, Ollama, and fallback providers
-  memory.py             scoped memory facade
-  semantic.py           optional Chroma index
-  queue/                queue interface, SQLite worker, Celery adapter
-  evaluation/           dataset loader and runner
-  demo.py               60-second scripted demo
+backend/
+  app/
+    main.py             FastAPI app: routes, validation, dependency wiring
+    runtime.py          composition root: DB, memory, provider, graph, queue
+    graph/              StateGraph, supervisor, workers, approval gate, state
+    queue/              queue interface, SQLite worker, Celery adapter
+    evaluation/         fixed dataset loader and reproducible runner
+    db.py               SQLite schema and repositories
+    tools.py            synthetic read/refund/note tools + policy checks
+    provider.py         rule-based, Gemini, Ollama, and fallback providers
+    memory.py           scoped memory facade (optional Chroma index)
+    schemas.py          Pydantic contracts shared with the API and console
+    demo.py             60-second scripted demo
+    config.py           environment-driven settings
+  data/
+    synthetic/support_data.json
+    evaluation/support_tasks.jsonl
+  tests/                78 pytest tests
+  index.py              Vercel Python entry point (FastAPI as a service)
+  Dockerfile            backend image
+  requirements.txt      Python runtime dependencies (Vercel and Docker)
+  .env.example          copy to .env here or at the repository root
 frontend/               React + TypeScript console (Vite)
-  src/App.tsx           tab shell and health polling
-  src/components/       request, approvals, tasks, memory, jobs, evaluation
+  src/App.tsx           tab shell, global refresh, session persistence
+  src/components/       guide, request, approvals, activity, evaluation
   src/api.ts            fetch client for /api
-api/index.py            Vercel Python entry point (FastAPI as a service)
 vercel.json             two services: Vite console + FastAPI
-requirements.txt        Python runtime dependencies (Vercel and Docker)
-data/
-  synthetic/support_data.json
-  evaluation/support_tasks.jsonl
-tests/                  80 pytest tests
-docs/architecture.md    deeper design notes
+docker-compose.yml      API + static console + optional Ollama
+docs/architecture.md    deeper design notes (HLD/LLD)
 docs/deployment.md      Vercel + Docker + durable deployment guide
 ```
 
@@ -612,7 +617,7 @@ CI-recorded model run with variance across seeds/temperatures.
 
 ## Project artifacts
 
-- **Demo:** `python -m support_ops.demo` (or `make demo`); the transcript in
+- **Demo:** `python -m app.demo` (or `make demo`); the transcript in
   [`docs/demo-transcript.txt`](docs/demo-transcript.txt) is real output from
   this repository.
 - **Architecture:** Mermaid diagram above and
@@ -640,7 +645,7 @@ CI-recorded model run with variance across seeds/temperatures.
 | Item | Status | Evidence |
 |---|---|---|
 | Problem and intended user | Complete | "Problem and intended user" |
-| Demo link or 60-second video | Script + transcript | `support_ops.demo`, `docs/demo-transcript.txt` |
+| Demo link or 60-second video | Script + transcript | `app.demo`, `docs/demo-transcript.txt` |
 | Architecture diagram | Complete | Mermaid diagram, `docs/architecture.md` |
 | Deployment path | Complete and live | <https://support-ops-assistant.vercel.app>, `vercel.json`, `docs/deployment.md` |
 | Evaluation table with measured numbers | Complete (rule-based; Ollama report linked) | `reports/`, evaluation section |
@@ -655,7 +660,7 @@ CI-recorded model run with variance across seeds/temperatures.
 
 | Symptom | Fix |
 |---|---|
-| `ModuleNotFoundError: support_ops` | Reinstall with `.venv/bin/pip install -e .`, or run with `PYTHONPATH=src`. |
+| `ModuleNotFoundError: app` | Reinstall with `.venv/bin/pip install -e ./backend`, or run with `PYTHONPATH=backend`. |
 | Ollama unavailable | Start `ollama serve`, `ollama pull qwen2.5:7b`, or set `LLM_PROVIDER=rulebased`. |
 | Console says API unavailable | Start the API first; check `VITE_API_BASE` and `CORS_ALLOW_ORIGINS`. |
 | Approval decision returns 409 | The workflow is no longer paused, or the approval was already decided. |

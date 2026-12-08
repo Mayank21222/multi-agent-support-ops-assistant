@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "../api";
 import type { TaskView } from "../types";
 import { useToast } from "../hooks/useToast";
+import Pipeline from "./Pipeline";
 import {
   CopyButton,
   ErrorBanner,
@@ -16,6 +17,14 @@ import {
 
 function Json({ value }: { value: unknown }) {
   return <pre className="json">{JSON.stringify(value, null, 2)}</pre>;
+}
+
+function msBetween(from: unknown, to: unknown): number | undefined {
+  if (typeof from !== "string" || typeof to !== "string") return undefined;
+  const start = new Date(from).getTime();
+  const end = new Date(to).getTime();
+  if (Number.isNaN(start) || Number.isNaN(end)) return undefined;
+  return Math.max(0, end - start);
 }
 
 function pretty(value: string | null | undefined): string {
@@ -124,6 +133,8 @@ export default function TaskCard({ task, onUpdate }: {
           </time>
         </span>
       </div>
+
+      <Pipeline task={task} />
 
       <div className="metrics">
         <Metric label="Route" value={pretty(task.route)} />
@@ -239,6 +250,8 @@ export default function TaskCard({ task, onUpdate }: {
               const event = String(entry.event ?? entry.action ?? "").replace(/_/g, " ");
               const detail = summarize(entry.data) || (entry.detail ? String(entry.detail) : "");
               const when = typeof entry.ts === "string" ? new Date(entry.ts) : null;
+              const previous = index > 0 ? task.execution_log[index - 1].ts : undefined;
+              const delta = previous !== undefined ? msBetween(previous, entry.ts) : undefined;
               return (
                 <li key={index}>
                   <span
@@ -251,6 +264,9 @@ export default function TaskCard({ task, onUpdate }: {
                     <div className="timeline-line">
                       <span className="timeline-actor">{node}</span>
                       {event && <span className="timeline-event">{event}</span>}
+                      {delta !== undefined && delta > 0 && (
+                        <span className="timeline-delta">+{delta} ms</span>
+                      )}
                       {when && !Number.isNaN(when.getTime()) && (
                         <time className="timeline-ts" dateTime={entry.ts}>
                           {when.toLocaleTimeString()}

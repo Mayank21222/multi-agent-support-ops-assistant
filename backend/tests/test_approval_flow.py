@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from support_ops.runtime import ConflictError
-from support_ops.schemas import ApprovalStatus
+from app.runtime import ConflictError
+from app.schemas import ApprovalStatus
 
 HIGH = "Please refund ₹500 for invoice INV-1001 because I was double charged."
 LOW = "Please refund ₹40 for invoice INV-1002 because I was overcharged."
@@ -74,8 +74,8 @@ def test_refund_under_limit_needs_no_approval(runtime):
 
 
 def test_threshold_is_configurable(tmp_path):
-    from support_ops.config import Settings
-    from support_ops.runtime import Runtime
+    from app.config import Settings
+    from app.runtime import Runtime
 
     settings = Settings(
         database_path=str(tmp_path / "db.sqlite"),
@@ -118,7 +118,7 @@ def test_rejected_refund_cannot_be_forced_by_second_request(runtime):
 
 
 def test_pending_approval_survives_process_restart(settings):
-    from support_ops.runtime import Runtime
+    from app.runtime import Runtime
 
     first = Runtime(settings, start_worker=False)
     try:

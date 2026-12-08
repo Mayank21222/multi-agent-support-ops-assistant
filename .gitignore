@@ -3,9 +3,12 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+# Real secrets only — keep .env.example tracked.
 .env
-.env.*
+.env.local
+.env.*.local
 var/
+reports/
 *.sqlite
 *.sqlite3
 *.db
@@ -17,7 +20,3 @@ htmlcov/
 dist/
 build/
 *.egg-info/
-.vercel
-.env
-.env.local
-.env.*.local

@@ -40,15 +40,16 @@ postgres = [
 ]
 
 [project.scripts]
-support-ops-demo = "support_ops.demo:main"
-support-ops-eval = "support_ops.evaluation.runner:main"
+support-ops-demo = "app.demo:main"
+support-ops-eval = "app.evaluation.runner:main"
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["."]
+exclude = ["tests*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["."]
 addopts = "-q"
 filterwarnings = [
   "ignore::DeprecationWarning",

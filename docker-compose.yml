@@ -1,9 +1,9 @@
 services:
   api:
-    build: .
+    build: ./backend
     command:
       - uvicorn
-      - support_ops.api.app:create_app
+      - app.main:create_app
       - --factory
       - --host
       - 0.0.0.0

@@ -2,9 +2,9 @@
 
 Run:
 
-    python -m support_ops.demo            # deterministic, no model needed
-    python -m support_ops.demo --provider auto   # Gemini key, else Ollama, else fallback
-    python -m support_ops.demo --provider gemini # require a free Gemini key
+    python -m app.demo            # deterministic, no model needed
+    python -m app.demo --provider auto   # Gemini key, else Ollama, else fallback
+    python -m app.demo --provider gemini # require a free Gemini key
 
 The script prints real runtime output. It never edits pre-recorded answers.
 """

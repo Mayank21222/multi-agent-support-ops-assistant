@@ -397,6 +397,26 @@ of the third option closes the menu and keeps focus on the trigger, and the
   there is no Memory tab; README feature list matches the five sections.
 - Verified: `npm run build`, `pytest` (78 passed, 2 skipped).
 
+## 2026-12-08 — Milestone 18: backend/ + frontend/ monorepo, pipeline strip, reload persistence
+
+- The Python service moved from `src/support_ops` to **`backend/app`** with
+  `app` as the package name and `app/main.py` for the FastAPI factory, matching
+  the reference monorepo shape. `backend/index.py` is the Vercel entry point,
+  `backend/tests` holds the suite, and `backend/data` holds the synthetic
+  dataset. Packaging, Docker, Compose, Render, Vercel and ignores were updated;
+  the repository, console and workflow behaviour are unchanged.
+- Settings resolve paths relative to `backend/`; `backend/.env` is read first
+  and a repository-root `.env` still wins, so existing local setups keep working.
+- The console now shows a **pipeline strip** per reply: each graph node once, in
+  order, with the time until the next step, plus waiting (approval/clarification),
+  active and failed states. Execution-log rows show the same `+N ms` deltas.
+- **Conversation persistence:** the active task, user and case are kept in
+  `sessionStorage` and re-fetched after a reload (so stale snapshots are never
+  shown). New session clears it; a serverless cold start drops a missing task
+  instead of resurrecting it.
+- README and deployment docs use the new paths and backend install command.
+- Verified: `npm run build`, `pytest backend` (78 passed, 2 skipped), `compileall`.
+
 ## Next
 
 - Add authentication and reviewer roles.

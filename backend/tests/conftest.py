@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from support_ops.config import Settings
-from support_ops.runtime import Runtime
+from app.config import Settings
+from app.runtime import Runtime
 
 
 @pytest.fixture()
@@ -37,7 +37,7 @@ def runtime(settings: Settings):
 def client(settings: Settings):
     from fastapi.testclient import TestClient
 
-    from support_ops.api.app import create_app
+    from app.main import create_app
 
     app = create_app(settings)
     with TestClient(app) as test_client:

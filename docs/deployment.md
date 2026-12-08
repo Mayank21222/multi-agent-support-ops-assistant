@@ -5,7 +5,7 @@ The system has two deployable pieces:
 | Piece | What it is | Needs |
 |---|---|---|
 | `frontend/` | React + TypeScript SPA (Vite), static files | A static host, an API base URL |
-| `src/support_ops/api/` | FastAPI service: workflow, approvals, memory, queue | Python, writable storage |
+| `backend/app/` | FastAPI service: workflow, approvals, memory, queue | Python, writable storage |
 
 Both can live in one Vercel project, or be split. The browser is always a thin
 HTTP client; no routing, approval or queue logic exists in the UI.
@@ -13,7 +13,8 @@ HTTP client; no routing, approval or queue logic exists in the UI.
 ## 1. Free-tier Gemini key
 
 1. Open <https://aistudio.google.com/apikey> and create a free API key.
-2. Never commit it. Locally put it in `.env` (gitignored):
+2. Never commit it. Locally put it in `backend/.env` (or a repository-root
+   `.env`; both are read, root wins) — gitignored:
 
    ```dotenv
    LLM_PROVIDER=auto
@@ -24,7 +25,7 @@ HTTP client; no routing, approval or queue logic exists in the UI.
 3. Verify without spending money:
 
    ```bash
-   .venv/bin/python -m support_ops.demo --provider gemini
+   .venv/bin/python -m app.demo --provider gemini
    ```
 
 Free-tier requests are rate-limited. The provider retries HTTP 429 using
@@ -33,7 +34,7 @@ the calls so the run stays under the per-minute quota:
 
 ```bash
 GEMINI_MIN_INTERVAL_SECONDS=6 \
-  .venv/bin/python -m support_ops.evaluation.runner --provider gemini
+  .venv/bin/python -m app.evaluation.runner --provider gemini
 ```
 
 `GEMINI_MIN_INTERVAL_SECONDS=0` (the default) is right for interactive use.
@@ -52,7 +53,7 @@ evaluation reports. A Gemini failure in `auto` is recorded as
 {
   "services": {
     "web": { "root": "frontend/", "framework": "vite" },
-    "api": { "root": ".", "framework": "fastapi", "entrypoint": "api.index:app" }
+    "api": { "root": "backend/", "framework": "fastapi", "entrypoint": "index:app" }
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": { "service": "api" } },
@@ -61,9 +62,9 @@ evaluation reports. A Gemini failure in `auto` is recorded as
 }
 ```
 
-`api/index.py` is the bridge: it puts `src/` on `sys.path`, points SQLite at
-`/tmp`, disables the in-process queue worker, and strips the `/api` prefix so
-the FastAPI routes are identical to a self-hosted deployment.
+`backend/index.py` is the bridge: it puts the backend package on `sys.path`,
+points SQLite at `/tmp`, disables the in-process queue worker, and strips the
+`/api` prefix so the FastAPI routes are identical to a self-hosted deployment.
 
 Deploy:
 
@@ -117,7 +118,7 @@ built console through nginx, which proxies `/api` to the API container.
 API only:
 
 ```bash
-docker build -t support-ops-api .
+docker build -t support-ops-api ./backend
 docker run -p 8000:8000 \
   -e LLM_PROVIDER=auto \
   -e GEMINI_API_KEY="$GEMINI_API_KEY" \

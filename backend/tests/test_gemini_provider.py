@@ -5,8 +5,8 @@ import json
 import httpx
 import pytest
 
-from support_ops.config import Settings
-from support_ops.provider import (
+from app.config import Settings
+from app.provider import (
     BillingContext,
     FallbackProvider,
     GeminiProvider,
@@ -162,7 +162,7 @@ def test_pacing_setting_is_forwarded_to_the_provider(monkeypatch) -> None:
         def close(self):
             pass
 
-    monkeypatch.setattr("support_ops.provider.GeminiProvider", FakeProvider)
+    monkeypatch.setattr("app.provider.GeminiProvider", FakeProvider)
     settings = Settings(
         _env_file=None,
         llm_provider="gemini",

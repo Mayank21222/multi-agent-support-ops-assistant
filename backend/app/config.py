@@ -1,8 +1,8 @@
 """Application configuration.
 
 All settings are environment-driven (see ``.env.example``). Paths are resolved
-relative to the repository root so the project behaves the same from the CLI,
-the API, and tests.
+relative to the backend directory so the service behaves the same from the
+CLI, the API, and tests, whether it runs from the monorepo or a container.
 """
 
 from __future__ import annotations
@@ -14,12 +14,15 @@ from typing import Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        # ``backend/.env`` for a self-contained service; the repository-root
+        # ``.env`` is still read for existing local setups and wins when both
+        # define the same value.
+        env_file=(str(PROJECT_ROOT / ".env"), str(PROJECT_ROOT.parent / ".env")),
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,

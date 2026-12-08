@@ -2567,3 +2567,118 @@ code {
     display: none;
   }
 }
+
+/* ==========================================================================
+   Workflow pipeline strip
+   ========================================================================== */
+.pipeline {
+  margin: 2px 0 4px;
+}
+
+.pipeline-track {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pipeline-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+  transition: background 0.16s var(--ease), border-color 0.16s var(--ease);
+}
+
+.pipeline-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted-2);
+  flex: none;
+}
+
+.pipeline-stage.is-done {
+  color: var(--ink-2);
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+.pipeline-stage.is-done .pipeline-dot {
+  background: var(--green);
+}
+
+.pipeline-stage.is-active {
+  color: var(--amber);
+  border-color: var(--amber);
+  background: var(--amber-soft);
+}
+
+.pipeline-stage.is-active .pipeline-dot {
+  background: var(--amber);
+  animation: pipeline-pulse 1.2s ease-in-out infinite;
+}
+
+.pipeline-stage.is-waiting {
+  color: var(--blue);
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.pipeline-stage.is-waiting .pipeline-dot {
+  background: var(--blue);
+}
+
+.pipeline-stage.is-queued {
+  opacity: 0.55;
+}
+
+.pipeline-stage.is-failed {
+  color: var(--red);
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+
+.pipeline-stage.is-failed .pipeline-dot {
+  background: var(--red);
+}
+
+.pipeline-ms {
+  font-size: 0.66rem;
+  font-weight: 500;
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.pipeline-stage.is-active .pipeline-ms,
+.pipeline-stage.is-waiting .pipeline-ms {
+  color: currentColor;
+  opacity: 0.85;
+}
+
+@keyframes pipeline-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pipeline-stage.is-active .pipeline-dot {
+    animation: none;
+  }
+}
+
+.timeline-delta {
+  font-size: 0.68rem;
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+}

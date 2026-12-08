@@ -1,6 +1,6 @@
 # Runtime dependencies for the FastAPI service.
 #
-# Vercel installs this file for the Python function in api/index.py, and the
+# Vercel installs this file for the backend service (backend/index.py), and the
 # Docker image uses it too. Keep in sync with pyproject.toml. The console in
 # frontend/ is built with npm instead.
 langgraph==0.6.11

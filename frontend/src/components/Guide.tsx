@@ -197,6 +197,14 @@ export default function Guide() {
             conversation, the user/case context and cached tab data. It does not delete anything
             already saved on the server.
           </li>
+          <li>
+            Each reply shows a <strong>pipeline</strong> strip (which agent ran at each stage and
+            how long it took) above an execution log with per-step timings.
+          </li>
+          <li>
+            Reloading the page keeps the conversation in this browser tab; <strong>New session</strong>{" "}
+            clears it.
+          </li>
           <li>Toggle light/dark mode with the sun/moon button at the top right.</li>
           <li>Every task keeps an execution log — expand it to see each step the agents took.</li>
           <li>Task ids and approval ids have a Copy button next to them.</li>

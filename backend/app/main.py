@@ -14,10 +14,10 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from ..config import Settings, get_settings
-from ..observability import get_logger
-from ..runtime import ConflictError, NotFoundError, Runtime, RuntimeWorkflowError
-from ..schemas import (
+from .config import Settings, get_settings
+from .observability import get_logger
+from .runtime import ConflictError, NotFoundError, Runtime, RuntimeWorkflowError
+from .schemas import (
     ApprovalDecisionRequest,
     ApprovalRecord,
     ApprovalStatus,
@@ -308,7 +308,7 @@ def create_app(
     def evaluate(
         payload: EvaluationRequest, rt: Runtime = Depends(get_runtime)
     ) -> EvaluationSummary:
-        from ..evaluation.runner import run_evaluation
+        from .evaluation.runner import run_evaluation
 
         # Reject an unavailable provider first: telling someone to shorten a run
         # they cannot start at all (for example Ollama on a hosted deployment)
@@ -343,7 +343,7 @@ def create_app(
                 detail=(
                     "This deployment is serverless, where a request cannot run the full suite. "
                     f"Pass limit<={SERVERLESS_EVAL_LIMIT} here, or run the full evaluation from "
-                    "the CLI: `python -m support_ops.evaluation.runner --provider <name>`."
+                    "the CLI: `python -m app.evaluation.runner --provider <name>`."
                 ),
             )
 

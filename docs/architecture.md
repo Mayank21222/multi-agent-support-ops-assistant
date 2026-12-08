@@ -98,7 +98,7 @@ Two scopes:
 Recall constructs an explicit SQL predicate from `user_id` and scope. It never
 filters after retrieval, and it never queries "all facts" then trims in Python.
 The evaluation includes a negative case: a secret fact in case A must not appear
-in case B. That test is part of the 41-task suite and of `tests/test_memory.py`.
+in case B. That test is part of the 41-task suite and of `backend/tests/test_memory.py`.
 
 Only worker-handled terminal turns write an outcome, so a memory query does not
 overwrite the last support outcome.

@@ -1,9 +1,9 @@
 """Vercel entry point for the FastAPI service.
 
-Vercel serves the React console as static files and routes ``/api/*`` here. The
-ASGI app is wrapped so requests arrive with their ``/api`` prefix stripped,
-which keeps every route identical to the self-hosted service (``/health``,
-``/tasks``, ``/approvals`` ...).
+The backend service root is ``backend/``; Vercel serves the React console as
+static files and routes ``/api/*`` here. Requests arrive with their ``/api``
+prefix stripped, which keeps every route identical to the self-hosted service
+(``/health``, ``/tasks``, ``/approvals`` ...).
 
 Serverless storage notes:
 
@@ -20,8 +20,8 @@ import os
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
 
 _state_dir = Path(os.environ.get("SUPPORT_OPS_STATE_DIR", "/tmp/support-ops"))
 _state_dir.mkdir(parents=True, exist_ok=True)
@@ -34,7 +34,7 @@ os.environ.setdefault("QUEUE_START_WORKER", "false")
 os.environ.setdefault("LOG_JSON", "false")
 os.environ.setdefault("SERVERLESS", "true")
 
-from support_ops.api.app import create_app  # noqa: E402  (env must be set first)
+from app.main import create_app  # noqa: E402  (env must be set first)
 
 
 class _StripApiPrefix:

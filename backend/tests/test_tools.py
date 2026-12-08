@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from support_ops.tools import ToolError
+from app.tools import ToolError
 
 
 def test_refund_must_belong_to_customer(runtime):

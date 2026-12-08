@@ -39,6 +39,9 @@ const SECTIONS: Record<Tab, { title: string; description: string }> = {
 
 const TAB_IDS = Object.keys(SECTIONS) as Tab[];
 
+/** One browser tab's conversation; cleared by New session. */
+const SESSION_KEY = "support-ops:session";
+
 /** Sections that were folded into Activity keep their old links working. */
 const LEGACY_TABS: Record<string, Tab> = {
   tasks: "activity",
@@ -90,6 +93,57 @@ function Console() {
   useEffect(() => {
     taskRef.current = task;
   }, [task]);
+
+  // Restore this tab's conversation after a reload. The stored id is re-fetched
+  // so the console shows current state, not a stale snapshot.
+  const restored = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    try {
+      const raw = sessionStorage.getItem(SESSION_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw) as {
+          taskId?: string | null;
+          userId?: string;
+          caseId?: string;
+        };
+        if (saved.userId) setUserId(saved.userId);
+        if (typeof saved.caseId === "string") setCaseId(saved.caseId);
+        if (saved.taskId) {
+          void api<TaskView>(`/tasks/${saved.taskId}`)
+            .then((view) => {
+              if (!cancelled) applyTask(view);
+            })
+            .catch(() => {
+              // A serverless instance can forget tasks on a cold start.
+              try {
+                sessionStorage.removeItem(SESSION_KEY);
+              } catch {
+                /* ignore */
+              }
+            });
+        }
+      }
+    } catch {
+      /* corrupt or unavailable storage: start clean */
+    }
+    restored.current = true;
+    return () => {
+      cancelled = true;
+    };
+  }, [applyTask]);
+
+  useEffect(() => {
+    if (!restored.current) return;
+    try {
+      sessionStorage.setItem(
+        SESSION_KEY,
+        JSON.stringify({ taskId: task?.task_id ?? null, userId, caseId }),
+      );
+    } catch {
+      /* ignore */
+    }
+  }, [task?.task_id, userId, caseId]);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try {
       const stored = localStorage.getItem("theme");
@@ -156,6 +210,11 @@ function Console() {
 
   /** A clean console: no open conversation, no cached lists, default context. */
   const startNewSession = useCallback(() => {
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+      /* ignore */
+    }
     applyTask(null);
     setUserId("cust_001");
     setCaseId("");

@@ -2,8 +2,8 @@
 
 Run with the deterministic baseline (fast, honest) or a real local Ollama model:
 
-    python -m support_ops.evaluation.runner --provider rulebased
-    python -m support_ops.evaluation.runner --provider ollama --limit 10
+    python -m app.evaluation.runner --provider rulebased
+    python -m app.evaluation.runner --provider ollama --limit 10
 
 The report always records which provider produced the numbers. Rule-based
 results are never labelled as LLM results.

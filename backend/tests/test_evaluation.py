@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 
-from support_ops.evaluation.dataset import EvalTask, load_dataset
-from support_ops.evaluation.runner import run_evaluation
+from app.evaluation.dataset import EvalTask, load_dataset
+from app.evaluation.runner import run_evaluation
 
 
 def test_dataset_has_at_least_30_unique_tasks():

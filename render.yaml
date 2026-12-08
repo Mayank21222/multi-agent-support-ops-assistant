@@ -7,7 +7,8 @@ services:
   - type: web
     name: support-ops-api
     runtime: docker
-    dockerfilePath: ./Dockerfile
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
     healthCheckPath: /health
     envVars:
       - key: LLM_PROVIDER
