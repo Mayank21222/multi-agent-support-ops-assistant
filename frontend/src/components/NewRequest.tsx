@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { TaskView } from "../types";
 import { useToast } from "../hooks/useToast";
 import TaskCard from "./TaskCard";
 import { Card, ErrorBanner, Labeled, Spinner, StatusPill } from "./ui";
+import { IconPlus } from "../icons";
 
 const EXAMPLES: { label: string; text: string }[] = [
   { label: "Technical", text: "The mobile app crashes every time I open the sync screen." },
@@ -17,35 +18,56 @@ const EXAMPLES: { label: string; text: string }[] = [
 
 const DEFAULT_MESSAGE = EXAMPLES[1].text;
 
-export default function NewRequest({ userId, caseId, task, onTask, onUserChange, onCaseChange }: {
+export default function NewRequest({
+  thread,
+  userId,
+  caseId,
+  onTask,
+  onNewSession,
+  onUserChange,
+  onCaseChange,
+}: {
+  thread: TaskView[];
   userId: string;
   caseId: string;
-  task: TaskView | null;
-  onTask: (task: TaskView | null) => void;
+  onTask: (task: TaskView) => void;
+  onNewSession: () => void;
   onUserChange: (value: string) => void;
   onCaseChange: (value: string) => void;
 }) {
   const [message, setMessage] = useState(DEFAULT_MESSAGE);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const endRef = useRef<HTMLDivElement | null>(null);
+  // One case per browser session, so every message in this thread is grouped
+  // together even when the Case field is left empty.
+  const autoCase = useRef(`CASE-${Date.now().toString(36).slice(-5).toUpperCase()}`);
   const toast = useToast();
 
   const canSubmit = message.trim().length > 0 && userId.trim().length >= 3 && !busy;
+  const lastTask = thread[thread.length - 1];
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "nearest" });
+  }, [thread.length, lastTask?.task_id, lastTask?.status]);
 
   async function submit() {
     if (!canSubmit) return;
     setBusy(true);
     setError(null);
+    const effectiveCase = caseId.trim() || autoCase.current;
+    if (!caseId.trim()) onCaseChange(effectiveCase);
     try {
       const created = await api<TaskView>("/tasks", {
         method: "POST",
         body: JSON.stringify({
           user_id: userId.trim(),
           message: message.trim(),
-          case_id: caseId.trim() || null,
+          case_id: effectiveCase,
         }),
       });
       onTask(created);
+      setMessage("");
       toast.push(`Task created — status ${created.status.replace(/_/g, " ")}.`, "success");
     } catch (err) {
       setError((err as Error).message);
@@ -61,49 +83,61 @@ export default function NewRequest({ userId, caseId, task, onTask, onUserChange,
           <Labeled label="User" hint="who is asking">
             <input value={userId} onChange={(event) => onUserChange(event.target.value)} />
           </Labeled>
-          <Labeled label="Case" hint="optional">
+          <Labeled label="Case" hint="optional — auto-created">
             <input
               value={caseId}
               onChange={(event) => onCaseChange(event.target.value)}
               placeholder="CASE-1042"
             />
           </Labeled>
+          <button
+            type="button"
+            className="btn btn-quiet chat-session"
+            onClick={onNewSession}
+            title="Clear this conversation and start fresh"
+          >
+            <IconPlus size={14} />
+            <span>New session</span>
+          </button>
           <span className="muted small chat-context-note">
             {userId.trim().length < 3
               ? "User id needs at least 3 characters before you can send."
-              : "Set once — reused for every message below."}
+              : "One customer and one case for every message in this conversation."}
           </span>
         </div>
 
         <div className="chat-thread" aria-live="polite">
-          {!task ? (
+          {thread.length === 0 ? (
             <div className="chat-empty">
               <p className="muted">
-                Type a customer message below, or tap an example. The assistant replies here and
-                shows every step it takes.
+                Nothing here yet. Type a customer message or tap an example — every reply stays in
+                this box, and <strong>Details</strong> opens the pipeline, timings and logs for that
+                reply.
               </p>
             </div>
           ) : (
-            <>
-              <div className="chat-bubble chat-user">
-                <span className="chat-who">You</span>
-                <p>{task.request}</p>
-              </div>
-              <div className="chat-bubble chat-assistant">
-                <div className="chat-assistant-head">
-                  <span className="chat-who">Assistant</span>
-                  <StatusPill status={task.status} />
+            thread.map((item) => (
+              <Fragment key={item.task_id}>
+                <div className="chat-bubble chat-user">
+                  <span className="chat-who">Customer</span>
+                  <p>{item.request}</p>
                 </div>
-                {task.final_response && <p className="chat-answer">{task.final_response}</p>}
-                <TaskCard task={task} onUpdate={(updated) => onTask(updated)} />
-                <div className="form-actions">
-                  <button className="btn btn-quiet" onClick={() => onTask(null)}>
-                    Start a new request
-                  </button>
+                <div className="chat-bubble chat-assistant">
+                  <div className="chat-assistant-head">
+                    <span className="chat-who">Assistant</span>
+                    <StatusPill status={item.status} />
+                  </div>
+                  {item.final_response ? (
+                    <p className="chat-answer">{item.final_response}</p>
+                  ) : item.status === "running" ? (
+                    <p className="muted small">Working through the workflow…</p>
+                  ) : null}
+                  <TaskCard task={item} onUpdate={onTask} />
                 </div>
-              </div>
-            </>
+              </Fragment>
+            ))
           )}
+          <div ref={endRef} />
         </div>
 
         <ErrorBanner message={error} />

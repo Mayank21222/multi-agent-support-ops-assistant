@@ -169,14 +169,18 @@ the graph small makes routing accuracy, state, and failure modes testable.
   max attempts, dead-letter, history, requeue. Optional Celery/Redis adapter.
 - FastAPI endpoints for tasks, clarifications, approvals, memory, jobs, health,
   and evaluation.
-- React + TypeScript reviewer console (Vite) with five sections: **Guide**,
-  **New request**, **Approvals**, **Activity** and **Evaluation**. Activity is
-  one timeline of every request and approval decision with totals at the top;
-  any row opens the request's execution log. Each reply includes a pipeline
-  strip with per-stage timings and a step log, and the conversation survives a
-  reload (New session clears it). It is a static SPA and a thin HTTP client; no
-  workflow logic is duplicated in the browser. See
-  [`frontend/`](frontend) and [`docs/deployment.md`](docs/deployment.md).
+- React + TypeScript reviewer console (Vite) with four sections: **Guide**,
+  **New request**, **Approvals** and **Activity**. New request keeps the whole
+  conversation — every customer message and assistant reply — in one scrollable
+  box, with a per-reply **Details** toggle for the pipeline, stage timings and
+  step log. Activity is one timeline of every request and approval decision with
+  totals at the top; any row opens that request. A single global Refresh syncs
+  every tab, New session starts clean, and reloading the page starts fresh. It is
+  a static SPA and a thin HTTP client; no workflow logic is duplicated in the
+  browser. See [`frontend/`](frontend) and
+  [`docs/deployment.md`](docs/deployment.md).
+- The evaluation runner stays in the backend (`python -m app.evaluation.runner`);
+  the console tab was retired for now.
 - Optional free-tier Google Gemini provider, local Ollama, and a transparent
   fallback wrapper. The provider actually used is always recorded.
 - Optional PostgreSQL checkpointer and ChromaDB memory adapters.

@@ -441,3 +441,27 @@ of the third option closes the menu and keeps focus on the trigger, and the
 - Add authentication and reviewer roles.
 - Pin and CI-test a model run with recorded variance.
 - Add a real ticket/CRM adapter behind the tool interface.
+
+## 2026-12-08 — Milestone 20: transcript, on-demand details, four sections
+
+- New request is now a transcript: every customer message and assistant reply
+  stays in one scrollable box for the browser session. Each reply has a
+  **Details** disclosure holding the pipeline, stage timings, execution log and
+  developer details; approvals and clarifications stay visible without opening
+  it. A pending approval is actionable in its own reply.
+- Messages share one customer and one auto-created case per session, so the
+  thread is grouped in Activity; the composer clears after sending instead of
+  leaving the previous prompt behind.
+- Removed the Evaluation tab and its lazy chunk. The evaluation runner, dataset
+  and reports remain a backend feature; old `#/evaluation` links land on the
+  request tab.
+- Sessions no longer restore from sessionStorage: reloading the page starts a
+  fresh console, while the single header **Refresh** syncs every tab with the
+  server (plus the open transcript). **New session** is also available inside the
+  request box. No per-tab refresh buttons exist.
+- Guide now explains the data in detail: five headline counts, where each answer
+  comes from, a full customer/invoice table, the three open cases with their note
+  history, the eight knowledge-base articles, and a worked refund example
+  (₹40 auto, ₹500 approval, ₹5,000 fails safely).
+- Verified: `npm run build` (42 modules, no type errors).
+

@@ -8,7 +8,6 @@ import {
   ErrorBanner,
   Notice,
   Spinner,
-  StatusPill,
   money,
   relativeTime,
   timestamp,
@@ -122,24 +121,6 @@ export default function TaskCard({ task, onUpdate }: {
 
   return (
     <div className="task">
-      <div className="task-top">
-        <StatusPill status={task.status} />
-        <code className="task-id">{task.task_id}</code>
-        <CopyButton value={task.task_id} label="Copy task id" />
-        <span className="muted small">
-          <time dateTime={task.created_at} title={timestamp(task.created_at)}>
-            {relativeTime(task.created_at)}
-          </time>
-        </span>
-      </div>
-
-      <Pipeline task={task} />
-
-      <p className="task-meta-line muted small">
-        {task.worker ? `${pretty(task.worker)} agent` : pretty(task.route)} · {task.step_count} of{" "}
-        {task.max_steps} steps
-      </p>
-
       <ErrorBanner message={error} />
 
       {needsAnswer && task.clarification_question && (
@@ -237,83 +218,108 @@ export default function TaskCard({ task, onUpdate }: {
         </p>
       )}
 
-      {task.execution_log.length > 0 && (
-        <details open={task.execution_log.length <= 6}>
-          <summary>Execution log ({task.execution_log.length} steps)</summary>
-          <p className="muted small log-context">
-            user <code>{task.user_id}</code> · case <code>{task.case_id || "—"}</code> · provider{" "}
-            <code>{task.provider}</code>
-          </p>
-          <ol className="timeline">
-            {task.execution_log.map((entry, index) => {
-              const node = String(entry.node ?? entry.actor ?? "system");
-              const event = String(entry.event ?? entry.action ?? "").replace(/_/g, " ");
-              const detail = summarize(entry.data) || (entry.detail ? String(entry.detail) : "");
-              const when = typeof entry.ts === "string" ? new Date(entry.ts) : null;
-              const previous = index > 0 ? task.execution_log[index - 1].ts : undefined;
-              const delta = previous !== undefined ? msBetween(previous, entry.ts) : undefined;
-              return (
-                <li key={index}>
-                  <span
-                    className="timeline-step"
-                    title={entry.step !== undefined ? `workflow step ${entry.step}` : undefined}
-                  >
-                    {index + 1}
-                  </span>
-                  <div>
-                    <div className="timeline-line">
-                      <span className="timeline-actor">{node}</span>
-                      {event && <span className="timeline-event">{event}</span>}
-                      {delta !== undefined && delta > 0 && (
-                        <span className="timeline-delta">+{delta} ms</span>
-                      )}
-                      {when && !Number.isNaN(when.getTime()) && (
-                        <time className="timeline-ts" dateTime={entry.ts}>
-                          {when.toLocaleTimeString()}
-                        </time>
-                      )}
-                    </div>
-                    {detail && <span className="timeline-detail">{detail}</span>}
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-        </details>
-      )}
+      <details className="task-details">
+        <summary>
+          <span>Details</span>
+          <span className="details-hint">
+            {task.worker ? `${pretty(task.worker)} agent` : pretty(task.route)} ·{" "}
+            {task.step_count} of {task.max_steps} steps
+          </span>
+        </summary>
 
-      <details className="dev-details">
-        <summary>Developer details</summary>
-        <p className="muted small">
-          Raw worker output, the memory facts this task used, and the persisted event history.
-        </p>
-        <h4>Worker results</h4>
-        {task.worker_results.length > 0 ? (
-          <Json value={task.worker_results} />
-        ) : (
-          <p className="muted small">No worker output recorded.</p>
-        )}
-        <h4>Memory used</h4>
-        {task.memory_used.length > 0 ? (
-          <Json value={task.memory_used} />
-        ) : (
-          <p className="muted small">No saved facts were needed.</p>
-        )}
-        <div className="form-actions">
-          <button
-            className="btn btn-quiet"
-            onClick={() => void loadHistory()}
-            disabled={historyBusy}
-            aria-expanded={Boolean(history)}
-          >
-            {historyBusy
-              ? "Loading history…"
-              : history
-                ? "Hide event history"
-                : "Load event history"}
-          </button>
+        <div className="task-details-body">
+          <div className="task-top">
+            <code className="task-id">{task.task_id}</code>
+            <CopyButton value={task.task_id} label="Copy task id" />
+            <span className="muted small">
+              <time dateTime={task.created_at} title={timestamp(task.created_at)}>
+                {relativeTime(task.created_at)}
+              </time>
+            </span>
+          </div>
+
+          <Pipeline task={task} />
+
+          {task.execution_log.length > 0 && (
+            <section className="task-log">
+              <h4>Execution log ({task.execution_log.length} steps)</h4>
+              <p className="muted small log-context">
+                user <code>{task.user_id}</code> · case <code>{task.case_id || "—"}</code> ·
+                provider <code>{task.provider}</code>
+              </p>
+              <ol className="timeline">
+                {task.execution_log.map((entry, index) => {
+                  const node = String(entry.node ?? entry.actor ?? "system");
+                  const event = String(entry.event ?? entry.action ?? "").replace(/_/g, " ");
+                  const detail =
+                    summarize(entry.data) || (entry.detail ? String(entry.detail) : "");
+                  const when = typeof entry.ts === "string" ? new Date(entry.ts) : null;
+                  const previous = index > 0 ? task.execution_log[index - 1].ts : undefined;
+                  const delta = previous !== undefined ? msBetween(previous, entry.ts) : undefined;
+                  return (
+                    <li key={index}>
+                      <span
+                        className="timeline-step"
+                        title={entry.step !== undefined ? `workflow step ${entry.step}` : undefined}
+                      >
+                        {index + 1}
+                      </span>
+                      <div>
+                        <div className="timeline-line">
+                          <span className="timeline-actor">{node}</span>
+                          {event && <span className="timeline-event">{event}</span>}
+                          {delta !== undefined && delta > 0 && (
+                            <span className="timeline-delta">+{delta} ms</span>
+                          )}
+                          {when && !Number.isNaN(when.getTime()) && (
+                            <time className="timeline-ts" dateTime={entry.ts}>
+                              {when.toLocaleTimeString()}
+                            </time>
+                          )}
+                        </div>
+                        {detail && <span className="timeline-detail">{detail}</span>}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+          )}
+
+          <details className="dev-details">
+            <summary>Developer details</summary>
+            <p className="muted small">
+              Raw worker output, the memory facts this task used, and the persisted event history.
+            </p>
+            <h4>Worker results</h4>
+            {task.worker_results.length > 0 ? (
+              <Json value={task.worker_results} />
+            ) : (
+              <p className="muted small">No worker output recorded.</p>
+            )}
+            <h4>Memory used</h4>
+            {task.memory_used.length > 0 ? (
+              <Json value={task.memory_used} />
+            ) : (
+              <p className="muted small">No saved facts were needed.</p>
+            )}
+            <div className="form-actions">
+              <button
+                className="btn btn-quiet"
+                onClick={() => void loadHistory()}
+                disabled={historyBusy}
+                aria-expanded={Boolean(history)}
+              >
+                {historyBusy
+                  ? "Loading history…"
+                  : history
+                    ? "Hide event history"
+                    : "Load event history"}
+              </button>
+            </div>
+            {history && <Json value={history} />}
+          </details>
         </div>
-        {history && <Json value={history} />}
       </details>
     </div>
   );

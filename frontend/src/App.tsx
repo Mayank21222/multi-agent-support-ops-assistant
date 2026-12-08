@@ -10,18 +10,17 @@ const Guide = lazy(() => import("./components/Guide"));
 const NewRequest = lazy(() => import("./components/NewRequest"));
 const Approvals = lazy(() => import("./components/Approvals"));
 const Activity = lazy(() => import("./components/Activity"));
-const Evaluation = lazy(() => import("./components/Evaluation"));
 
-export type Tab = "guide" | "request" | "approvals" | "activity" | "evaluation";
+export type Tab = "guide" | "request" | "approvals" | "activity";
 
 const SECTIONS: Record<Tab, { title: string; description: string }> = {
   guide: {
     title: "Guide",
-    description: "A plain-language tour: what this assistant does, what data is loaded, and how to try it.",
+    description: "The seven-step workflow, the synthetic dataset, and five prompts to try.",
   },
   request: {
     title: "New request",
-    description: "Send a customer message through the supervisor and watch the routing decision.",
+    description: "Send customer messages and read every reply, with details on demand.",
   },
   approvals: {
     title: "Approvals",
@@ -31,22 +30,16 @@ const SECTIONS: Record<Tab, { title: string; description: string }> = {
     title: "Activity",
     description: "One timeline of every request and approval decision, with totals at the top.",
   },
-  evaluation: {
-    title: "Evaluation",
-    description: "Run the fixed suite and compare routing, guardrails and cost across providers.",
-  },
 };
 
 const TAB_IDS = Object.keys(SECTIONS) as Tab[];
 
-/** One browser tab's conversation; cleared by New session. */
-const SESSION_KEY = "support-ops:session";
-
-/** Sections that were folded into Activity keep their old links working. */
+/** Retired sections keep their old links working. */
 const LEGACY_TABS: Record<string, Tab> = {
   tasks: "activity",
   memory: "activity",
   jobs: "activity",
+  evaluation: "request",
 };
 
 function tabFromHash(): Tab {
@@ -72,7 +65,8 @@ function Console() {
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
   const [userId, setUserId] = useState("cust_001");
   const [caseId, setCaseId] = useState("");
-  const [task, setTask] = useState<TaskView | null>(null);
+  // Every request and reply in this browser session, oldest first.
+  const [thread, setThread] = useState<TaskView[]>([]);
   const [approvalCount, setApprovalCount] = useState<number | null>(null);
   // One counter that every tab watches, so a single Refresh keeps the whole
   // console in step instead of each panel refreshing on its own.
@@ -80,70 +74,32 @@ function Console() {
   // Changing this remounts the panels, which is how "New session" drops every
   // piece of tab-local state (lists, forms, open task detail).
   const [sessionKey, setSessionKey] = useState(0);
-  const taskRef = useRef<TaskView | null>(null);
+  const threadRef = useRef<TaskView[]>([]);
   const toast = useToast();
 
-  // The ref is updated in the same tick as the state so a refresh triggered by
-  // a just-created task never re-reads the previous one.
+  /** Insert or replace one task in the transcript. `null` clears it. */
   const applyTask = useCallback((next: TaskView | null) => {
-    taskRef.current = next;
-    setTask(next);
+    if (!next) {
+      threadRef.current = [];
+      setThread([]);
+      return;
+    }
+    const existing = threadRef.current;
+    const index = existing.findIndex((item) => item.task_id === next.task_id);
+    const updated =
+      index === -1
+        ? [...existing, next]
+        : existing.map((item) => (item.task_id === next.task_id ? next : item));
+    threadRef.current = updated;
+    setThread(updated);
   }, []);
 
-  useEffect(() => {
-    taskRef.current = task;
-  }, [task]);
+  /** Open one historical task on its own (used by Activity). */
+  const focusTask = useCallback((next: TaskView) => {
+    threadRef.current = [next];
+    setThread([next]);
+  }, []);
 
-  // Restore this tab's conversation after a reload. The stored id is re-fetched
-  // so the console shows current state, not a stale snapshot.
-  const restored = useRef(false);
-  useEffect(() => {
-    let cancelled = false;
-    try {
-      const raw = sessionStorage.getItem(SESSION_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw) as {
-          taskId?: string | null;
-          userId?: string;
-          caseId?: string;
-        };
-        if (saved.userId) setUserId(saved.userId);
-        if (typeof saved.caseId === "string") setCaseId(saved.caseId);
-        if (saved.taskId) {
-          void api<TaskView>(`/tasks/${saved.taskId}`)
-            .then((view) => {
-              if (!cancelled) applyTask(view);
-            })
-            .catch(() => {
-              // A serverless instance can forget tasks on a cold start.
-              try {
-                sessionStorage.removeItem(SESSION_KEY);
-              } catch {
-                /* ignore */
-              }
-            });
-        }
-      }
-    } catch {
-      /* corrupt or unavailable storage: start clean */
-    }
-    restored.current = true;
-    return () => {
-      cancelled = true;
-    };
-  }, [applyTask]);
-
-  useEffect(() => {
-    if (!restored.current) return;
-    try {
-      sessionStorage.setItem(
-        SESSION_KEY,
-        JSON.stringify({ taskId: task?.task_id ?? null, userId, caseId }),
-      );
-    } catch {
-      /* ignore */
-    }
-  }, [task?.task_id, userId, caseId]);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try {
       const stored = localStorage.getItem("theme");
@@ -174,14 +130,13 @@ function Console() {
 
   const refresh = useCallback(async (silent = false) => {
     if (!silent) setChecking(true);
-    const current = taskRef.current;
-    const [healthResult, approvalsResult, taskResult] = await Promise.allSettled([
+    const current = threadRef.current;
+    const taskPromises = current.map((item) => api<TaskView>(`/tasks/${item.task_id}`));
+    const [healthResult, approvalsResult] = await Promise.allSettled([
       api<Health>("/health"),
       api<unknown[]>("/approvals/pending"),
-      // Keep the open conversation in step too (for example after an approval
-      // is decided on another tab).
-      current ? api<TaskView>(`/tasks/${current.task_id}`) : Promise.resolve(null),
     ]);
+    const taskResults = await Promise.allSettled(taskPromises);
 
     if (healthResult.status === "fulfilled") {
       setHealth(healthResult.value);
@@ -191,30 +146,29 @@ function Console() {
       setHealthError((healthResult.reason as Error).message);
     }
     setApprovalCount(approvalsResult.status === "fulfilled" ? approvalsResult.value.length : null);
-    if (
-      taskResult.status === "fulfilled" &&
-      taskResult.value &&
-      current &&
-      taskRef.current?.task_id === current.task_id
-    ) {
-      applyTask(taskResult.value);
+
+    const fresh = new Map<string, TaskView>();
+    taskResults.forEach((result) => {
+      if (result.status === "fulfilled") fresh.set(result.value.task_id, result.value);
+    });
+    if (fresh.size > 0) {
+      const merged = threadRef.current.map((item) => fresh.get(item.task_id) ?? item);
+      threadRef.current = merged;
+      setThread(merged);
     }
+
     if (!silent) setChecking(false);
     setCheckedAt(new Date());
-  }, [applyTask]);
+  }, []);
 
+  /** Sync every tab with the server, including the open transcript. */
   const onRefresh = useCallback(() => {
     setRefreshSignal((current) => current + 1);
     void refresh();
   }, [refresh]);
 
-  /** A clean console: no open conversation, no cached lists, default context. */
+  /** A clean console: no conversation, no cached lists, default context. */
   const startNewSession = useCallback(() => {
-    try {
-      sessionStorage.removeItem(SESSION_KEY);
-    } catch {
-      /* ignore */
-    }
     applyTask(null);
     setUserId("cust_001");
     setCaseId("");
@@ -226,7 +180,7 @@ function Console() {
     }
     setRefreshSignal((current) => current + 1);
     void refresh();
-    toast.push("New session started — previous chat and tab state cleared.", "info");
+    toast.push("New session started — the conversation and tab state were cleared.", "info");
   }, [applyTask, refresh, toast]);
 
   useEffect(() => {
@@ -271,22 +225,21 @@ function Console() {
         return <Guide />;
       case "request":
         return (
-                      <NewRequest
-              userId={userId}
-              caseId={caseId}
-              task={task}
-              onTask={(next) => {
-                applyTask(next);
-                if (next) {
-                  // A new or updated task can create/decide an approval, so sync
-                  // the badge and any open tab immediately.
-                  setRefreshSignal((current) => current + 1);
-                  void refresh();
-                }
-              }}
-              onUserChange={setUserId}
-              onCaseChange={setCaseId}
-            />
+          <NewRequest
+            thread={thread}
+            userId={userId}
+            caseId={caseId}
+            onTask={(next) => {
+              applyTask(next);
+              // A new or updated task can create/decide an approval, so sync
+              // the badge and any open tab immediately.
+              setRefreshSignal((current) => current + 1);
+              void refresh();
+            }}
+            onNewSession={startNewSession}
+            onUserChange={setUserId}
+            onCaseChange={setCaseId}
+          />
         );
       case "approvals":
         return (
@@ -305,20 +258,13 @@ function Console() {
             active={active}
             refreshSignal={refreshSignal}
             onOpenTask={(next) => {
-              applyTask(next);
+              focusTask(next);
               // The request tab reuses the shared context bar, so carry the
               // task's own user and case across instead of showing another one.
               setUserId(next.user_id);
               setCaseId(next.case_id);
               selectTab("request");
             }}
-          />
-        );
-      case "evaluation":
-        return (
-          <Evaluation
-            serverless={Boolean(health?.serverless)}
-            providers={health?.eval_providers ?? []}
           />
         );
       default:
@@ -357,7 +303,7 @@ function Console() {
                 className="btn btn-ghost"
                 onClick={onRefresh}
                 disabled={checking}
-                title="Refresh every tab, the health card and the approval count"
+                title="Sync every tab, the health card and the approval count"
               >
                 {checking ? <Spinner /> : <IconRefresh size={15} />}
                 <span>Refresh</span>
@@ -407,7 +353,9 @@ function Console() {
               Refund threshold and policy values are illustrative. All customers, invoices and
               refunds are synthetic.
             </span>
-            <span>Auto-refreshes every 30s · Refresh syncs every tab.</span>
+            <span>
+              Reloading the page starts a fresh console · Refresh syncs every tab · checks every 30s.
+            </span>
           </footer>
         </div>
       </main>

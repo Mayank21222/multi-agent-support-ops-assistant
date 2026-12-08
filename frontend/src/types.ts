@@ -79,12 +79,3 @@ export interface TaskView extends TaskRecord {
   approval: Approval | null;
   memory_used: Record<string, unknown>[];
 }
-
-export interface EvaluationSummary {
-  run_id: string;
-  provider_used: string;
-  is_llm_evaluation: boolean;
-  dataset_task_count: number;
-  metrics: Record<string, unknown>;
-  report_paths: Record<string, string>;
-}
