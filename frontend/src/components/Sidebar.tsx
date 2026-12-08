@@ -1,6 +1,6 @@
 import type { ComponentType, KeyboardEvent } from "react";
 import type { Health } from "../types";
-import { IconBook, IconBrain, IconChart, IconChat, IconLayers, IconQueue, IconShield } from "../icons";
+import { IconActivity, IconBook, IconChart, IconChat, IconShield } from "../icons";
 import type { Tab } from "../App";
 
 /** "gemini:gemini-2.5-flash" is a provider plus a model, not one long name. */
@@ -26,9 +26,7 @@ const NAV: { id: Tab; label: string; icon: ComponentType<{ size?: number }> }[] 
   { id: "guide", label: "Guide", icon: IconBook },
   { id: "request", label: "New request", icon: IconChat },
   { id: "approvals", label: "Approvals", icon: IconShield },
-  { id: "tasks", label: "Tasks", icon: IconLayers },
-  { id: "memory", label: "Memory", icon: IconBrain },
-  { id: "jobs", label: "Job queue", icon: IconQueue },
+  { id: "activity", label: "Activity", icon: IconActivity },
   { id: "evaluation", label: "Evaluation", icon: IconChart },
 ];
 

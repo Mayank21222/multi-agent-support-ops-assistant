@@ -7,8 +7,8 @@ import {
   CopyButton,
   Empty,
   ErrorBanner,
-  Notice,
   ListSkeleton,
+  Notice,
   Spinner,
   StatusPill,
   money,
@@ -16,7 +16,19 @@ import {
   timestamp,
 } from "./ui";
 
-export default function Approvals({ onDecided, active = true, refreshSignal = 0 }: {
+/** The reviewer-facing subset of the approval policy context. */
+type ApprovalContext = {
+  customer_name?: string;
+  invoice?: { invoice_id?: string; amount_inr?: number };
+  policy_limit_inr?: number;
+  request?: string;
+};
+
+export default function Approvals({
+  onDecided,
+  active = true,
+  refreshSignal = 0,
+}: {
   onDecided?: () => void;
   /** Re-fetch when the tab becomes visible; the panel itself stays mounted. */
   active?: boolean;
@@ -63,20 +75,25 @@ export default function Approvals({ onDecided, active = true, refreshSignal = 0 
           method: "POST",
           body: JSON.stringify({
             decision,
-            decided_by: "console-reviewer",
+            decided_by: "Console reviewer",
             note: notes[approval.approval_id] ?? "",
           }),
         },
       );
       setConfirming(null);
+      setNotes((current) => {
+        const next = { ...current };
+        delete next[approval.approval_id];
+        return next;
+      });
       const message =
         decision === "approve"
-          ? `Approved ${money(approval.amount_inr)} — task is now ${task.status.replace(/_/g, " ")}.`
-          : `Rejected ${approval.approval_id} — no refund was executed.`;
+          ? `Approved ${money(approval.amount_inr)} — the task is now ${task.status.replace(/_/g, " ")}.`
+          : "Rejected — no refund was executed.";
       setFlash(message);
       toast.push(message, "success");
-      await load();
-      onDecided?.();
+      if (onDecided) onDecided();
+      else await load();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -87,7 +104,7 @@ export default function Approvals({ onDecided, active = true, refreshSignal = 0 
   return (
     <Card
       title="Pending approvals"
-      subtitle="High-value refunds pause for a human reviewer and never execute without an explicit decision."
+      subtitle="Refunds over the threshold pause here. Approving executes exactly one refund and resumes the task."
       actions={<span className="muted small">{pending.length} waiting</span>}
     >
       <ErrorBanner message={error} />
@@ -96,86 +113,118 @@ export default function Approvals({ onDecided, active = true, refreshSignal = 0 
       {loading && pending.length === 0 && <ListSkeleton rows={2} />}
       {pending.length === 0 && !loading && (
         <Empty>
-          Nothing is waiting for a decision. Send a high-value refund request from the first tab to
-          create one.
+          Nothing is waiting on you. Send the high-value refund example from the{" "}
+          <strong>New request</strong> tab to create one.
         </Empty>
       )}
 
       <div className="approval-list">
-        {pending.map((approval) => (
-          <article key={approval.approval_id} className="approval">
-            <header>
-              <div>
-                <h3>{money(approval.amount_inr)}</h3>
-                <span className="muted small">
-                  <code>{approval.approval_id}</code>
-                  <CopyButton value={approval.approval_id} label="Copy approval id" />
-                  requested{" "}
-                  <time dateTime={approval.requested_at} title={timestamp(approval.requested_at)}>
-                    {relativeTime(approval.requested_at)}
-                  </time>
-                </span>
-              </div>
-              <StatusPill status={approval.status} />
-            </header>
-            <p className="muted small">
-              user {approval.user_id} · case {approval.case_id} · task {approval.task_id} ·{" "}
-              {approval.action_type.replace(/_/g, " ")}
-            </p>
-            <p>{approval.reason}</p>
-            <details>
-              <summary>Policy context</summary>
-              <pre className="json">{JSON.stringify(approval.context, null, 2)}</pre>
-            </details>
-            <div className="inline-form">
-              <input
-                value={notes[approval.approval_id] ?? ""}
-                onChange={(event) =>
-                  setNotes((current) => ({ ...current, [approval.approval_id]: event.target.value }))
-                }
-                placeholder="Reviewer note (optional)"
-                aria-label="Reviewer note"
-              />
-              {confirming === approval.approval_id ? (
-                <>
-                  <button
-                    className="btn btn-approve"
-                    disabled={busy === approval.approval_id}
-                    aria-busy={busy === approval.approval_id}
-                    onClick={() => void decide(approval, "approve")}
-                  >
-                    {busy === approval.approval_id ? (
-                      <Spinner label="Executing…" />
-                    ) : (
-                      `Confirm ${money(approval.amount_inr)}`
-                    )}
-                  </button>
-                  <button
-                    className="btn"
-                    disabled={busy === approval.approval_id}
-                    onClick={() => setConfirming(null)}
-                  >
-                    Cancel
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button className="btn btn-approve" onClick={() => setConfirming(approval.approval_id)}>
-                    Approve…
-                  </button>
-                  <button
-                    className="btn btn-reject"
-                    disabled={busy === approval.approval_id}
-                    aria-busy={busy === approval.approval_id}
-                    onClick={() => void decide(approval, "reject")}
-                  >
-                    {busy === approval.approval_id ? <Spinner /> : "Reject"}
-                  </button>
-                </>
+        {pending.map((approval) => {
+          const context = (approval.context ?? {}) as ApprovalContext;
+          const disabled = busy === approval.approval_id;
+          return (
+            <article key={approval.approval_id} className="approval">
+              <header>
+                <div>
+                  <h3>{money(approval.amount_inr)}</h3>
+                  <span className="muted small">
+                    <code>{approval.approval_id}</code>
+                    <CopyButton value={approval.approval_id} label="Copy approval id" />
+                    requested{" "}
+                    <time
+                      dateTime={approval.requested_at}
+                      title={timestamp(approval.requested_at)}
+                    >
+                      {relativeTime(approval.requested_at)}
+                    </time>
+                  </span>
+                </div>
+                <StatusPill status={approval.status} />
+              </header>
+
+              <p>{approval.reason}</p>
+
+              <dl className="approval-facts">
+                <div>
+                  <dt>Customer</dt>
+                  <dd>{context.customer_name ?? approval.user_id}</dd>
+                </div>
+                <div>
+                  <dt>Invoice</dt>
+                  <dd>{context.invoice?.invoice_id ?? "—"}</dd>
+                </div>
+                <div>
+                  <dt>Invoice total</dt>
+                  <dd>{money(context.invoice?.amount_inr)}</dd>
+                </div>
+                <div>
+                  <dt>Auto-approval limit</dt>
+                  <dd>{money(context.policy_limit_inr)}</dd>
+                </div>
+              </dl>
+
+              {context.request && (
+                <blockquote className="approval-quote">{context.request}</blockquote>
               )}
-            </div>
-          </article>
-        ))}
+
+              <p className="muted small">
+                user {approval.user_id} · case {approval.case_id} · task{" "}
+                <code>{approval.task_id}</code>
+              </p>
+
+              <div className="inline-form">
+                <input
+                  value={notes[approval.approval_id] ?? ""}
+                  onChange={(event) =>
+                    setNotes((current) => ({
+                      ...current,
+                      [approval.approval_id]: event.target.value,
+                    }))
+                  }
+                  placeholder="Reviewer note (optional)"
+                  aria-label="Reviewer note"
+                />
+                {confirming === approval.approval_id ? (
+                  <>
+                    <button
+                      className="btn btn-approve"
+                      disabled={disabled}
+                      aria-busy={disabled}
+                      onClick={() => void decide(approval, "approve")}
+                    >
+                      {disabled ? (
+                        <Spinner label="Executing…" />
+                      ) : (
+                        `Confirm ${money(approval.amount_inr)} refund`
+                      )}
+                    </button>
+                    <button className="btn" disabled={disabled} onClick={() => setConfirming(null)}>
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      className="btn btn-approve"
+                      onClick={() => setConfirming(approval.approval_id)}
+                      disabled={disabled}
+                    >
+                      Approve…
+                    </button>
+                    <button
+                      className="btn btn-reject"
+                      disabled={disabled}
+                      aria-busy={busy === approval.approval_id}
+                      onClick={() => void decide(approval, "reject")}
+                    >
+                      {busy === approval.approval_id ? <Spinner /> : "Reject"}
+                    </button>
+                  </>
+                )}
+              </div>
+            </article>
+          );
+        })}
       </div>
     </Card>
   );

@@ -2435,3 +2435,135 @@ code {
 .log-context code {
   font-size: 0.74rem;
 }
+
+/* ==========================================================================
+   Activity feed
+   ========================================================================== */
+.activity-summary {
+  margin-bottom: 16px;
+}
+
+.activity-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.activity-item {
+  appearance: none;
+  font: inherit;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  cursor: pointer;
+  transition:
+    border-color 0.14s var(--ease),
+    background 0.14s var(--ease),
+    box-shadow 0.14s var(--ease);
+}
+
+.activity-item:hover:not(:disabled) {
+  border-color: var(--brand-soft);
+  background: var(--brand-soft);
+  box-shadow: var(--shadow-xs);
+}
+
+.activity-item:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
+.activity-item .pill {
+  flex: none;
+}
+
+.activity-main {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+
+.activity-title {
+  font-size: 0.88rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-time {
+  flex: none;
+  white-space: nowrap;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-foot {
+  margin-top: 12px;
+}
+
+/* Approval review facts --------------------------------------------------- */
+.approval-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin: 2px 0;
+}
+
+.approval-facts > div {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 7px 9px;
+  display: grid;
+  gap: 1px;
+}
+
+.approval-facts dt {
+  font-size: 0.64rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+
+.approval-facts dd {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.approval-quote {
+  margin: 2px 0;
+  padding: 8px 11px;
+  border-left: 3px solid var(--line-strong);
+  background: var(--surface);
+  border-radius: 0 8px 8px 0;
+  font-size: 0.86rem;
+  color: var(--ink-2);
+}
+
+@media (max-width: 640px) {
+  .activity-item {
+    gap: 9px;
+    padding: 10px;
+  }
+
+  .activity-time,
+  .activity-item .chevron {
+    display: none;
+  }
+}

@@ -2,9 +2,17 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { EvaluationSummary } from "../types";
 import { useToast } from "../hooks/useToast";
-import { Card, ErrorBanner, Notice, Select, Spinner } from "./ui";
+import { Card, Empty, ErrorBanner, Notice, Select, Spinner, relativeTime } from "./ui";
 
 const SERVERLESS_LIMIT = 5;
+
+/** Scopes the console can ask for; the API caps serverless runs at 5 tasks. */
+const LIMIT_OPTIONS = [
+  { value: 5, label: "Sample · 5 tasks" },
+  { value: 10, label: "10 tasks" },
+  { value: 20, label: "20 tasks" },
+  { value: 41, label: "Full suite · 41 tasks" },
+];
 
 const PROVIDER_LABELS: Record<string, { label: string; note: string }> = {
   rulebased: { label: "Rule-based baseline", note: "deterministic · not an LLM" },
@@ -76,34 +84,35 @@ export default function Evaluation({
     [providers],
   );
   const [provider, setProvider] = useState("rulebased");
-  const [limitInput, setLimitInput] = useState(serverless ? String(SERVERLESS_LIMIT) : "0");
+  const [limit, setLimit] = useState(SERVERLESS_LIMIT);
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState<EvaluationSummary | null>(null);
+  const [ranAt, setRanAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showRaw, setShowRaw] = useState(false);
   const toast = useToast();
 
   useEffect(() => {
-    if (!available.includes(provider)) {
-      setProvider(available[0]);
-    }
+    if (!available.includes(provider)) setProvider(available[0]);
   }, [available, provider]);
 
-  const options = useMemo(
+  const providerOptions = useMemo(
     () =>
-      available.map((value) => {
-        const meta = PROVIDER_LABELS[value] ?? { label: value, note: "" };
-        return { value, label: meta.label };
-      }),
+      available.map((value) => ({
+        value,
+        label: (PROVIDER_LABELS[value] ?? { label: value }).label,
+      })),
     [available],
   );
   const providerNote = (PROVIDER_LABELS[provider] ?? { note: "" }).note;
 
-  const parsedLimit = Number.parseInt(limitInput, 10);
-  const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 0;
-  const effectiveLimit = serverless
-    ? Math.min(Math.max(limit || SERVERLESS_LIMIT, 1), SERVERLESS_LIMIT)
-    : Math.min(limit, 200);
+  // A hosted deployment only offers the 5-task sample; never send a scope the
+  // API will refuse.
+  const scopeOptions = serverless ? [LIMIT_OPTIONS[0]] : LIMIT_OPTIONS;
+  const scope = scopeOptions.some((option) => option.value === limit)
+    ? limit
+    : scopeOptions[0].value;
+
   async function run() {
     setBusy(true);
     setError(null);
@@ -111,11 +120,12 @@ export default function Evaluation({
     try {
       const result = await api<EvaluationSummary>("/evaluate", {
         method: "POST",
-        body: JSON.stringify({ provider, limit: effectiveLimit > 0 ? effectiveLimit : null }),
+        body: JSON.stringify({ provider, limit: scope }),
       });
       setSummary(result);
+      setRanAt(new Date().toISOString());
       toast.push(
-        `${result.dataset_task_count} tasks · provider ${result.provider_used}`,
+        `${result.dataset_task_count} tasks measured with ${PROVIDER_LABELS[result.provider_used]?.label ?? result.provider_used}`,
         "success",
       );
     } catch (err) {
@@ -127,14 +137,13 @@ export default function Evaluation({
 
   return (
     <Card
-      title="Run the fixed suite"
-      subtitle="The same 41 tasks for every provider. A deterministic baseline is labelled as one; model runs record the provider that actually produced the numbers."
+      title="Evaluation"
+      subtitle="The same fixed suite and scoring, for whichever provider can run here."
     >
       {serverless && (
         <Notice tone="warn">
-          <strong>This hosted demo runs a small sample.</strong> A full run of all 41 tasks is
-          capped at {SERVERLESS_LIMIT} here. For complete numbers, run the suite from the
-          repository.
+          <strong>Hosted demo:</strong> a run is capped at {SERVERLESS_LIMIT} tasks to fit the
+          request timeout. Full numbers come from the repository runner.
         </Notice>
       )}
 
@@ -146,40 +155,43 @@ export default function Evaluation({
           </span>
           <Select
             value={provider}
-            options={options}
+            options={providerOptions}
             onChange={setProvider}
             ariaLabel="Evaluation provider"
           />
         </div>
-        <label className="field">
+        <div className="field">
           <span className="field-label">
-            Limit
-            <span className="hint">{serverless ? `max ${SERVERLESS_LIMIT}` : "0 = all 41 tasks"}</span>
+            Scope
+            <span className="hint">
+              {serverless ? "hosted demo limit" : "same tasks for every provider"}
+            </span>
           </span>
-          <input
-            type="number"
-            min={0}
-            max={serverless ? SERVERLESS_LIMIT : 200}
-            value={limitInput}
-            onChange={(event) => setLimitInput(event.target.value)}
+          <Select
+            value={scope}
+            options={scopeOptions}
+            onChange={setLimit}
+            ariaLabel="Evaluation scope"
           />
-        </label>
+        </div>
         <button className="btn btn-primary" onClick={() => void run()} disabled={busy}>
           {busy ? <Spinner label="Running…" /> : "Run evaluation"}
         </button>
       </div>
 
-      <p className="muted small">
-        For a full run of all 41 tasks, use the evaluation runner from the repository.
-      </p>
-
       <ErrorBanner message={error} />
+
+      {!summary && !busy && (
+        <Empty>No run yet in this session. Pick a provider and run the suite.</Empty>
+      )}
 
       {summary && (
         <>
           <Notice tone="success">
-            {summary.dataset_task_count} tasks · provider <code>{summary.provider_used}</code> ·
-            LLM run: {summary.is_llm_evaluation ? "yes" : "no"}
+            <strong>{summary.dataset_task_count} tasks</strong> ·{" "}
+            {PROVIDER_LABELS[summary.provider_used]?.label ?? summary.provider_used} ·{" "}
+            {summary.is_llm_evaluation ? "model run" : "deterministic baseline"}
+            {ranAt && <> · ran {relativeTime(ranAt)}</>}
           </Notice>
 
           {METRIC_GROUPS.map((group) => (
@@ -202,12 +214,6 @@ export default function Evaluation({
             <button className="btn btn-quiet" onClick={() => setShowRaw((current) => !current)}>
               {showRaw ? "Hide raw metrics" : "Show raw metrics"}
             </button>
-            <p className="muted small">
-              JSON: <code>{summary.report_paths.json}</code>
-              <br />
-              Markdown: <code>{summary.report_paths.markdown}</code>
-              {serverless && " (stored on this instance · may be cleared)"}
-            </p>
           </div>
           {showRaw && <pre className="json">{JSON.stringify(summary.metrics, null, 2)}</pre>}
         </>

@@ -169,18 +169,18 @@ the graph small makes routing accuracy, state, and failure modes testable.
   max attempts, dead-letter, history, requeue. Optional Celery/Redis adapter.
 - FastAPI endpoints for tasks, clarifications, approvals, memory, jobs, health,
   and evaluation.
-- React + TypeScript reviewer console (Vite): sidebar navigation, a KPI overview
-  (pending approvals, tracked tasks, completion, provider), then new request,
-  approval queue, task history with an execution timeline, scoped memory, job
-  queue and evaluation. It is a static SPA and a thin HTTP client; no workflow
-  logic is duplicated in the browser. See [`frontend/`](frontend) and
-  [`docs/deployment.md`](docs/deployment.md).
+- React + TypeScript reviewer console (Vite) with five sections: **Guide**,
+  **New request**, **Approvals**, **Activity** and **Evaluation**. Activity is
+  one timeline of every request and approval decision with totals at the top;
+  any row opens the request's execution log. It is a static SPA and a thin HTTP
+  client; no workflow logic is duplicated in the browser. See
+  [`frontend/`](frontend) and [`docs/deployment.md`](docs/deployment.md).
 - Optional free-tier Google Gemini provider, local Ollama, and a transparent
   fallback wrapper. The provider actually used is always recorded.
 - Optional PostgreSQL checkpointer and ChromaDB memory adapters.
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 80 pytest tests covering approval safety, memory isolation, queue semantics,
+- 78 pytest tests covering approval safety, memory isolation, queue semantics,
   routing, guardrails, tools, API contracts, Gemini parsing, and the evaluation
   itself.
 - Docker Compose for API + static console, with an optional local Ollama service.

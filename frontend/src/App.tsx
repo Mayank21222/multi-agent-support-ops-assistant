@@ -9,12 +9,10 @@ import { ToastProvider, useToast } from "./hooks/useToast";
 const Guide = lazy(() => import("./components/Guide"));
 const NewRequest = lazy(() => import("./components/NewRequest"));
 const Approvals = lazy(() => import("./components/Approvals"));
-const Tasks = lazy(() => import("./components/Tasks"));
-const Memory = lazy(() => import("./components/Memory"));
-const Jobs = lazy(() => import("./components/Jobs"));
+const Activity = lazy(() => import("./components/Activity"));
 const Evaluation = lazy(() => import("./components/Evaluation"));
 
-export type Tab = "guide" | "request" | "approvals" | "tasks" | "memory" | "jobs" | "evaluation";
+export type Tab = "guide" | "request" | "approvals" | "activity" | "evaluation";
 
 const SECTIONS: Record<Tab, { title: string; description: string }> = {
   guide: {
@@ -29,29 +27,29 @@ const SECTIONS: Record<Tab, { title: string; description: string }> = {
     title: "Approvals",
     description: "High-value refunds wait here until a human decides. Nothing executes without you.",
   },
-  tasks: {
-    title: "Tasks",
-    description: "Every workflow with its route, worker, trace and approval state.",
-  },
-  memory: {
-    title: "Memory",
-    description: "Scoped facts the assistant remembers, isolated per user and per case.",
-  },
-  jobs: {
-    title: "Job queue",
-    description: "Durable background work with idempotency, backoff and dead-lettering.",
+  activity: {
+    title: "Activity",
+    description: "One timeline of every request and approval decision, with totals at the top.",
   },
   evaluation: {
     title: "Evaluation",
-    description: "The fixed 41-task suite, with metrics that record the provider that produced them.",
+    description: "Run the fixed suite and compare routing, guardrails and cost across providers.",
   },
 };
 
 const TAB_IDS = Object.keys(SECTIONS) as Tab[];
 
+/** Sections that were folded into Activity keep their old links working. */
+const LEGACY_TABS: Record<string, Tab> = {
+  tasks: "activity",
+  memory: "activity",
+  jobs: "activity",
+};
+
 function tabFromHash(): Tab {
   const value = window.location.hash.replace(/^#\/?/, "");
-  return TAB_IDS.includes(value as Tab) ? (value as Tab) : "request";
+  const next = LEGACY_TABS[value] ?? value;
+  return TAB_IDS.includes(next as Tab) ? (next as Tab) : "request";
 }
 
 function TabFallback() {
@@ -242,15 +240,11 @@ function Console() {
             }}
           />
         );
-      case "tasks":
+      case "activity":
         return (
-          <Tasks
+          <Activity
             active={active}
             refreshSignal={refreshSignal}
-            onChanged={() => {
-              setRefreshSignal((current) => current + 1);
-              void refresh();
-            }}
             onOpenTask={(next) => {
               applyTask(next);
               // The request tab reuses the shared context bar, so carry the
@@ -261,17 +255,6 @@ function Console() {
             }}
           />
         );
-      case "memory":
-        return (
-          <Memory
-            active={active}
-            refreshSignal={refreshSignal}
-            userId={userId}
-            onUserChange={setUserId}
-          />
-        );
-      case "jobs":
-        return <Jobs active={active} refreshSignal={refreshSignal} />;
       case "evaluation":
         return (
           <Evaluation

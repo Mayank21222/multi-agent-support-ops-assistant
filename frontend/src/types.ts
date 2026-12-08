@@ -1,4 +1,4 @@
-// Types mirror the FastAPI response models in src/support_ops/schemas.py.
+// Types for the data this console consumes, mirroring src/support_ops/schemas.py.
 
 export type TaskStatus =
   | "running"
@@ -78,43 +78,6 @@ export interface TaskView extends TaskRecord {
   execution_log: LogEntry[];
   approval: Approval | null;
   memory_used: Record<string, unknown>[];
-}
-
-export interface MemoryFact {
-  fact_id: number;
-  user_id: string;
-  case_id: string | null;
-  key: string;
-  value: string;
-  category: string;
-  source_task_id: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface JobAttempt {
-  job_id: string;
-  attempt_number: number;
-  status: "running" | "succeeded" | "failed";
-  error: string | null;
-  started_at: string;
-  finished_at: string | null;
-}
-
-export interface Job {
-  job_id: string;
-  idempotency_key: string;
-  job_type: string;
-  payload: Record<string, unknown>;
-  status: "pending" | "running" | "succeeded" | "failed" | "dead_letter";
-  attempts: number;
-  max_attempts: number;
-  next_run_at: string;
-  last_error: string | null;
-  result: Record<string, unknown> | null;
-  created_at: string;
-  updated_at: string;
-  attempts_history: JobAttempt[];
 }
 
 export interface EvaluationSummary {

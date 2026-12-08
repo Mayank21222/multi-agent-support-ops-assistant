@@ -373,6 +373,30 @@ of the third option closes the menu and keeps focus on the trigger, and the
   the saved theme alone (the Guide says so).
 - Verified: `npm run build`, `pytest` (78 passed, 2 skipped).
 
+## 2026-12-08 — Milestone 17: five clear sections, with Activity replacing task/memory/job pages
+
+- Navigation is now **Guide · New request · Approvals · Activity · Evaluation**.
+  The Tasks, Memory and Job queue tabs and their components were removed; their
+  API endpoints remain, so the workflow, memory scoping and queue semantics are
+  unchanged (tests still cover them) — only the reviewer surface was
+  consolidated.
+- **Activity** is one timeline: every request (with status, route and worker)
+  and every approval decision, newest first, plus totals for requests,
+  completions, items waiting on you and decisions made. It can be filtered by
+  type or free text, and any row opens that request's execution log on the New
+  request tab.
+- **Approvals** is simpler and more useful to a reviewer: the raw policy JSON is
+  replaced with readable customer / invoice / invoice total / auto-approval
+  limit facts and the original customer message; the note is cleared after a
+  decision; and the list reloads through the single global Refresh.
+- **Evaluation** drops the free-form limit box for a scope select ("Sample · 5
+  tasks" on the hosted demo; 5/10/20/full suite locally), shows one clear result
+  line (tasks, provider, model vs deterministic baseline, when it ran) and no
+  longer exposes server report paths.
+- Guide updated to describe Activity and where memory facts surface now that
+  there is no Memory tab; README feature list matches the five sections.
+- Verified: `npm run build`, `pytest` (78 passed, 2 skipped).
+
 ## Next
 
 - Add authentication and reviewer roles.

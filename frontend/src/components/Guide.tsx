@@ -151,6 +151,17 @@ export default function Guide() {
         </p>
       </Card>
 
+      <Card title="One timeline for everything" subtitle="The Activity tab, in plain words.">
+        <p>
+          <strong>Activity</strong> is the single place to see what happened: every request with its
+          route and outcome, and every approval decision, newest first. Totals at the top count
+          requests, completions, anything waiting on you, and decisions made.
+        </p>
+        <p className="muted small">
+          Open any row to jump to that request's full execution log on the New request tab.
+        </p>
+      </Card>
+
       <Card title="How memory works" subtitle="Facts that persist, scoped safely.">
         <p>
           When a request says something durable ("remember I prefer email"), a fact is saved for
@@ -158,7 +169,8 @@ export default function Guide() {
           case so they never leak into another case.
         </p>
         <p className="muted small">
-          Open the <strong>Memory</strong> tab to view, add or delete facts for any user.
+          Facts are applied automatically on later requests. When one is used, that task's
+          execution log lists it under “Memory used”.
         </p>
       </Card>
 
