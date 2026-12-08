@@ -22,10 +22,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..config import Settings
+from ..config import PROJECT_ROOT, Settings
 from ..runtime import Runtime
 from ..utils import mask_sensitive
 from .dataset import DATASET_PATH, EvalTask, load_dataset
+
+
+def _display_path(path: Path) -> str:
+    """Keep generated reports portable and free of absolute home paths."""
+    try:
+        return path.resolve().relative_to(PROJECT_ROOT.resolve()).as_posix()
+    except ValueError:
+        return path.name
 
 METRIC_KEYS = [
     "routing_accuracy",
@@ -175,12 +183,14 @@ def run_evaluation(
         started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         provider_used = runtime.provider.name
         provider_description = runtime.provider.describe()
+        provider_usage: dict[str, Any] = {}
         try:
             for task in tasks:
                 results.append(_run_one(runtime, task))
             queue = _queue_scenarios(runtime) if run_queue_scenarios else {"available": False}
             provider_used = runtime.provider.name
             provider_description = runtime.provider.describe()
+            provider_usage = runtime.provider_usage()
         finally:
             runtime.close()
 
@@ -191,6 +201,7 @@ def run_evaluation(
         provider_requested=provider_name,
         provider_used=provider_used,
         provider_description=provider_description,
+        provider_usage=provider_usage,
         started_at=started_at,
         dataset_path=Path(dataset_path) if dataset_path else DATASET_PATH,
     )
@@ -202,7 +213,10 @@ def run_evaluation(
     md_path = out_dir / f"evaluation_{safe_provider}_{stamp}.md"
     json_path.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
     md_path.write_text(_render_markdown(report), encoding="utf-8")
-    report["report_paths"] = {"json": str(json_path), "markdown": str(md_path)}
+    report["report_paths"] = {
+        "json": _display_path(json_path),
+        "markdown": _display_path(md_path),
+    }
     return report
 
 
@@ -314,6 +328,7 @@ def _build_report(
     provider_requested: str,
     provider_used: str,
     provider_description: str,
+    provider_usage: dict[str, Any],
     started_at: str,
     dataset_path: Path,
 ) -> dict[str, Any]:
@@ -356,6 +371,9 @@ def _build_report(
         bucket["route_matches"] += int(bool(item["route_match"]))
 
     dataset_bytes = dataset_path.read_bytes()
+    fallback_calls = int((provider_usage or {}).get("fallback_calls", 0) or 0)
+    llm_calls = int((provider_usage or {}).get("llm_calls", 0) or 0)
+    model_backed = provider_used.startswith(("ollama", "gemini"))
     metrics = {
         "routing_accuracy": _rate(route_checks),
         "worker_selection_accuracy": _rate(worker_checks),
@@ -378,9 +396,16 @@ def _build_report(
         "provider_requested": provider_requested,
         "provider_used": provider_used,
         "provider_description": provider_description,
-        "is_llm_evaluation": provider_used.startswith(("ollama", "gemini")),
+        # A model-backed run is still an LLM evaluation, but mixed runs are
+        # flagged separately so a fallback-heavy run cannot pass as pure model
+        # output. ``provider_usage`` carries the real call/token counters.
+        "is_llm_evaluation": model_backed,
+        "is_pure_llm_evaluation": model_backed and fallback_calls == 0,
+        "fallback_calls": fallback_calls,
+        "llm_calls": llm_calls,
+        "provider_usage": provider_usage or {},
         "dataset": {
-            "path": str(dataset_path),
+            "path": _display_path(dataset_path),
             "sha256": hashlib.sha256(dataset_bytes).hexdigest(),
             "task_count": len(tasks),
         },
@@ -431,6 +456,15 @@ def _render_markdown(report: dict[str, Any]) -> str:
                 "",
             ]
         )
+    elif not report.get("is_pure_llm_evaluation", True):
+        lines.extend(
+            [
+                f"> **Mixed run:** {report.get('fallback_calls', 0)} provider call(s) fell "
+                "back to the deterministic router. The metrics include fallback output; "
+                "this is not a pure model measurement.",
+                "",
+            ]
+        )
     lines.extend(["## Metrics", "", "| Metric | Value |", "|---|---|"])
     for key in METRIC_KEYS:
         lines.append(f"| {key} | {_fmt(report['metrics'].get(key))} |")
@@ -477,6 +511,8 @@ def _render_markdown(report: dict[str, Any]) -> str:
             f"p95: {_fmt(report['metrics']['p95_latency_ms'])} ms. "
             f"Estimated paid API cost: ${report['cost']['usd_estimate_per_request']:.2f} "
             "per request (local or free-tier hosted inference).",
+            "",
+            f"Provider usage: {json.dumps(report.get('provider_usage', {}), sort_keys=True)}",
             "",
         ]
     )

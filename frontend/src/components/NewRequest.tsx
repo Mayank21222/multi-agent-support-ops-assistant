@@ -22,6 +22,8 @@ export default function NewRequest({
   thread,
   userId,
   caseId,
+  focusTaskId,
+  focusNonce,
   onTask,
   onNewSession,
   onUserChange,
@@ -30,6 +32,10 @@ export default function NewRequest({
   thread: TaskView[];
   userId: string;
   caseId: string;
+  /** Task opened from Activity; the conversation scrolls to it and marks it. */
+  focusTaskId?: string | null;
+  /** Changes on every open so choosing the same task twice scrolls again. */
+  focusNonce?: number;
   onTask: (task: TaskView) => void;
   onNewSession: () => void;
   onUserChange: (value: string) => void;
@@ -38,6 +44,8 @@ export default function NewRequest({
   const [message, setMessage] = useState(DEFAULT_MESSAGE);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const threadRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   // One case per browser session, so every message in this thread is grouped
   // together even when the Case field is left empty.
@@ -50,6 +58,20 @@ export default function NewRequest({
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "nearest" });
   }, [thread.length, lastTask?.task_id, lastTask?.status]);
+
+  // Opening a row in Activity brings that exchange into view instead of
+  // silently appending it somewhere above the fold.
+  useEffect(() => {
+    if (!focusTaskId) return;
+    const node = threadRef.current?.querySelector<HTMLElement>(
+      `[data-task-id="${focusTaskId}"]`,
+    );
+    setHighlightId(focusTaskId);
+    node?.focus({ preventScroll: true });
+    node?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const timer = window.setTimeout(() => setHighlightId(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [focusTaskId, focusNonce]);
 
   async function submit() {
     if (!canSubmit) return;
@@ -94,7 +116,7 @@ export default function NewRequest({
             type="button"
             className="btn btn-quiet chat-session"
             onClick={onNewSession}
-            title="Clear the saved conversation and start fresh"
+            title="Start a new session (asks before clearing the saved conversation)"
           >
             <IconPlus size={14} />
             <span>New session</span>
@@ -106,7 +128,13 @@ export default function NewRequest({
           </span>
         </div>
 
-        <div className="chat-thread" aria-live="polite">
+        <div
+          className="chat-thread"
+          ref={threadRef}
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions text"
+        >
           {thread.length === 0 ? (
             <div className="chat-empty">
               <p className="muted">
@@ -122,7 +150,13 @@ export default function NewRequest({
                   <span className="chat-who">Customer</span>
                   <p>{item.request}</p>
                 </div>
-                <div className="chat-bubble chat-assistant">
+                <div
+                  className={`chat-bubble chat-assistant${
+                    highlightId === item.task_id ? " is-focused" : ""
+                  }`}
+                  data-task-id={item.task_id}
+                  tabIndex={-1}
+                >
                   <div className="chat-assistant-head">
                     <span className="chat-who">Assistant</span>
                     <StatusPill status={item.status} />

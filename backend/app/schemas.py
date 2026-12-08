@@ -194,6 +194,7 @@ class ApprovalRecord(BaseModel):
     context: dict[str, Any] = Field(default_factory=dict)
     status: ApprovalStatus
     requested_at: str
+    expires_at: str | None = None
     decided_at: str | None = None
     decided_by: str | None = None
     decision_note: str | None = None
@@ -210,6 +211,7 @@ class TaskCreateRequest(BaseModel):
     message: str = Field(min_length=1, max_length=20000)
     case_id: str | None = Field(default=None, max_length=80, pattern=r"^[a-zA-Z0-9_.-]+$")
     thread_id: str | None = Field(default=None, max_length=80)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
 
     @model_validator(mode="after")
     def _strip_message(self) -> "TaskCreateRequest":
@@ -225,7 +227,10 @@ class TaskRecord(BaseModel):
     trace_id: str
     user_id: str
     case_id: str
+    # ``request`` is the full text used by the workflow. ``request_preview`` is
+    # the masked value safe for list views and browser storage.
     request: str
+    request_preview: str = ""
     status: TaskStatus
     route: str | None = None
     worker: str | None = None
@@ -264,6 +269,8 @@ class JobRecord(BaseModel):
     attempts: int
     max_attempts: int
     next_run_at: str
+    lease_expires_at: str | None = None
+    worker_id: str | None = None
     last_error: str | None = None
     result: dict[str, Any] | None = None
     created_at: str
@@ -278,7 +285,9 @@ class MemoryFact(BaseModel):
     key: str
     value: str
     category: str = "general"
+    confidence: float = 1.0
     source_task_id: str | None = None
+    expires_at: str | None = None
     created_at: str
     updated_at: str
 
@@ -294,12 +303,17 @@ class HealthResponse(BaseModel):
     provider_healthy: bool
     database: bool
     checkpointer: str
+    checkpointer_healthy: bool = True
     queue_backend: str
     queue_pending: int
+    queue_running: int = 0
+    queue_stale: int = 0
+    memory_facts: int = 0
     # Serverless hosts wipe local storage between instances and cap request
     # duration; the console uses this to be explicit and to limit long runs.
     serverless: bool = False
     # Providers that can actually run here, so the console never offers a
     # model it cannot reach (for example Ollama on a hosted deployment).
     eval_providers: list[str] = Field(default_factory=list)
+    auth_mode: str = "demo"
     version: str = "0.1.0"

@@ -127,11 +127,15 @@ cannot bypass this by putting "approved" in the prompt.
 | Guardrail | Behaviour |
 |---|---|
 | Max workflow steps | Configurable (`MAX_WORKFLOW_STEPS`, default 8). On exhaustion the task ends `max_steps_exceeded` without claiming success. |
-| Max clarifications | Configurable (`MAX_CLARIFICATIONS`, default 1). A second ambiguity fails safely. |
-| Input validation | Pydantic: user id pattern, non-blank message, 20k char cap. |
-| Structured outputs | `RoutingDecision`, `RefundIntent`, `IssueIntent`, `WorkerResult`; invalid JSON triggers a deterministic fallback or a safe failure. |
-| Refund policy | Enforced only in trusted Python, never from model output. |
-| Refund limits | Amount must be positive, belong to the user's invoice, and not exceed the remaining refundable amount. |
+| Max clarifications | Configurable (`MAX_CLARIFICATIONS`, default 2). A further ambiguity fails safely. |
+| Input validation | Pydantic: user id pattern, non-blank message, `MAX_REQUEST_CHARS` (4,000) and `MAX_REQUEST_BYTES` (1 MB) caps. |
+| Request limits | Per-process token bucket (`RATE_LIMIT_PER_MINUTE`, default 180); a multi-replica deployment must also limit at the edge. |
+| Idempotent task creation | `Idempotency-Key` header (or body `idempotency_key`, or `thread_id`); a duplicate returns the original task, including under concurrent submissions. |
+| Structured outputs | `RoutingDecision`, `RefundIntent`, `IssueIntent`, `WorkerResult`; invalid JSON triggers one bounded retry, then a deterministic fallback or a safe failure. |
+| Refund policy | Enforced only in trusted Python, never from model output. Invoice must be paid/partially refunded and inside the `REFUND_WINDOW_DAYS` window (default 365). |
+| Refund limits | Amount must be positive, belong to the user's invoice, not exceed the remaining refundable amount, and not exceed `REFUND_DAILY_LIMIT_INR` (default ₹5,000) per customer per 24h. |
+| Concurrent approvals | The refundable check and insert run in one `BEGIN IMMEDIATE` transaction, so two reviewers cannot over-refund the same invoice. |
+| Approval expiry | Pending approvals expire after `APPROVAL_TTL_HOURS` (default 72); an expired approval is rejected and cannot execute. |
 | Memory isolation | User scope + case scope. Another case's facts are never returned. |
 | Secrets in logs | Request previews and reviewer ids are masked/truncated. |
 
@@ -144,7 +148,12 @@ SQLite is authoritative. Two scopes:
   that case.
 
 Every task writes terminal outcomes back only when a worker handled the turn,
-so a "what do I remember?" query does not pollute case memory. ChromaDB is an
+so a "what do I remember?" query does not pollute case memory. Facts carry a
+confidence score and an optional expiry (`MEMORY_TTL_DAYS`, 0 disables expiry);
+recall prefers unexpired facts, ranks by keyword relevance with confidence as a
+tie-breaker, and enforces `MEMORY_MAX_FACTS_PER_USER` by pruning the lowest-value
+facts. Every write keeps a short history row (`memory_history`), exposed through
+the task history, so an overwritten preference is auditable. ChromaDB is an
 optional semantic index (`ENABLE_CHROMA=true`), disabled by default; the tested
 path is keyword recall over SQLite.
 
@@ -168,7 +177,15 @@ the graph small makes routing accuracy, state, and failure modes testable.
 - Durable SQLite job queue: idempotency keys, attempts, exponential backoff,
   max attempts, dead-letter, history, requeue. Optional Celery/Redis adapter.
 - FastAPI endpoints for tasks, clarifications, approvals, memory, jobs, health,
-  and evaluation.
+  metrics, reconciliation and evaluation.
+- Optional API-key auth with `admin` / `reviewer` / `operator` roles
+  (`API_KEYS=key:role,...`), constant-time key comparison, role-guarded write,
+  decision and admin routes, plus per-client rate limits and request-size limits.
+  With no key configured the app runs in demo mode: identity headers scope data
+  but do not authenticate anyone, and the console says so.
+- Idempotent task creation via `Idempotency-Key` or `thread_id`, paginated task /
+  approval / job listing, and `/admin/reconcile` to expire stale approvals and
+  recover orphaned job leases.
 - React + TypeScript reviewer console (Vite) with four sections: **Guide**,
   **New request**, **Approvals** and **Activity**. New request keeps the whole
   conversation — every customer message and assistant reply — in one scrollable
@@ -187,9 +204,10 @@ the graph small makes routing accuracy, state, and failure modes testable.
 - Optional PostgreSQL checkpointer and ChromaDB memory adapters.
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 78 pytest tests covering approval safety, memory isolation, queue semantics,
-  routing, guardrails, tools, API contracts, Gemini parsing, and the evaluation
-  itself.
+- 85 pytest tests (83 passed, 2 skipped) covering approval safety and expiry,
+  approval/refund concurrency, memory isolation and pruning, queue leases and
+  semantics, routing, guardrails, tools, API contracts, API-key roles, Gemini
+  parsing, and the evaluation itself.
 - Docker Compose for API + static console, with an optional local Ollama service.
 - No paid APIs. Gemini free tier, local Ollama, or the deterministic baseline.
 
@@ -266,9 +284,11 @@ explains the durable variants (Docker, Render, persistent disk/Postgres).
 .venv/bin/python -m pytest
 ```
 
-Expected: `78 passed, 2 skipped`. The suite uses temporary databases and does not touch
+Expected: `83 passed, 2 skipped`. The suite uses temporary databases and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
-or network access is required.
+or network access is required. `.github/workflows/ci.yml` runs the backend
+correctness lint (ruff `E9`/`F`), pytest, and the console type-check/build on
+every push and pull request.
 
 ### Docker
 
@@ -306,8 +326,14 @@ All settings are environment variables (see `backend/.env.example`).
 | `GEMINI_MIN_INTERVAL_SECONDS` | `0` | Minimum spacing between Gemini calls. Set ~6 for a full free-tier evaluation to avoid HTTP 429s. |
 | `OLLAMA_MODEL` | `qwen2.5:7b` | Local model tag. |
 | `REFUND_AUTO_APPROVAL_LIMIT_INR` | `100` | Illustrative threshold; above this a human must approve. |
+| `REFUND_WINDOW_DAYS` | `365` | Only invoices issued inside this window are refundable (`0` disables). |
+| `REFUND_DAILY_LIMIT_INR` | `5000` | Per-customer refund ceiling over the last 24h (`0` disables). |
+| `REFUNDABLE_INVOICE_STATUSES` | `paid,partially_refunded` | Invoice states the policy will refund. |
+| `APPROVAL_TTL_HOURS` | `72` | Pending approvals expire; expired approvals cannot execute. |
 | `MAX_WORKFLOW_STEPS` | `8` | Hard step budget. |
-| `MAX_CLARIFICATIONS` | `1` | Clarification budget. |
+| `MAX_CLARIFICATIONS` | `2` | Clarification budget. |
+| `MAX_RESULT_RETRIES` | `1` | Bounded retries for malformed worker output. |
+| `MAX_REQUEST_CHARS` | `4000` | Message length cap before the workflow runs. |
 | `DATABASE_PATH` | `var/support_ops.db` | SQLite business data (under `backend/`). |
 | `CHECKPOINT_PATH` | `var/checkpoints.db` | LangGraph checkpoints. |
 | `CHECKPOINT_BACKEND` | `sqlite` | `sqlite` or `postgres`. |
@@ -315,9 +341,19 @@ All settings are environment variables (see `backend/.env.example`).
 | `QUEUE_MAX_ATTEMPTS` | `3` | Attempts before dead-letter. |
 | `QUEUE_BACKOFF_BASE_SECONDS` | `1.0` | Exponential base. |
 | `QUEUE_BACKOFF_CAP_SECONDS` | `60` | Delay cap. |
+| `QUEUE_LEASE_SECONDS` | `300` | A dead worker's claimed job is recoverable after this lease. |
+| `QUEUE_ALLOWED_JOB_TYPES` | demo types | JOB types `/jobs` may enqueue. |
 | `ENABLE_CHROMA` | `false` | Optional semantic memory. |
+| `MEMORY_TTL_DAYS` | `0` | Fact expiry; `0` keeps facts indefinitely. |
+| `MEMORY_MAX_FACTS_PER_USER` | `500` | Prune the lowest-value facts beyond this cap. |
+| `API_KEY` | empty | Admin key; empty leaves the demo unauthenticated. |
+| `API_KEYS` | empty | `key` (admin) or `key:reviewer` / `key:operator`, comma-separated. |
+| `ALLOW_IDENTITY_HEADERS` | `true` | Honour `X-User-Id` for scoping in demo mode. |
+| `RATE_LIMIT_PER_MINUTE` | `180` | Per-client in-process limit (`0` disables). |
+| `MAX_REQUEST_BYTES` | `1000000` | Reject oversized request bodies. |
+| `RECONCILE_ON_STARTUP` | `true` | Expire stale approvals and recover orphaned jobs. |
 | `REPORTS_PATH` | `reports` | Evaluation output directory. |
-| `CORS_ALLOW_ORIGINS` | `*` | Comma-separated browser origins allowed to call the API. |
+| `CORS_ALLOW_ORIGINS` | local Vite origins | Comma-separated browser origins allowed to call the API; `*` for a public demo. |
 
 Console build-time variables (Vite): `VITE_API_BASE` (default `/api`) and
 `VITE_API_KEY` (sent as `X-API-Key` when set).
@@ -333,22 +369,30 @@ run.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/tasks` | Create a task, or continue a clarification with `thread_id`. |
-| `GET` | `/tasks` | List tasks. |
+| `POST` | `/tasks` | Create a task (honours `Idempotency-Key`), or continue one with `thread_id`. |
+| `GET` | `/tasks` | List tasks with `limit`, `offset`, optional `user_id` and `status`. |
 | `GET` | `/tasks/{task_id}` | Task view with worker results and approval. |
-| `GET` | `/tasks/{task_id}/history` | Events, route history, execution log, memory used. |
+| `GET` | `/tasks/{task_id}/history` | Events, route history, execution log, memory used, memory history. |
 | `POST` | `/tasks/{task_id}/continue` | Continue a task waiting for clarification. |
-| `GET` | `/approvals/pending` | Pending human approvals. |
-| `GET` | `/approvals` | All approvals, optional `status`. |
-| `POST` | `/approvals/{approval_id}/decision` | `approve` or `reject`; resumes the graph. |
+| `GET` | `/approvals/pending` | Pending human approvals (`limit`, `offset`, `user_id`). |
+| `GET` | `/approvals` | All approvals, optional `status`, `user_id`, pagination. |
+| `POST` | `/approvals/{approval_id}/decision` | `approve` or `reject`; resumes the graph. Requires `admin` or `reviewer`. |
 | `GET` | `/memory/{user_id}` | Recall facts. |
-| `POST` | `/memory/{user_id}` | Write a fact. |
-| `DELETE` | `/memory/{user_id}` | Delete user facts, or one case with `?case_id=`. |
-| `POST` | `/jobs` | Enqueue with an idempotency key. |
-| `GET` | `/jobs`, `/jobs/{id}` | Inspect status and attempt history. |
-| `POST` | `/jobs/run-due` | Process due jobs (local backend). |
-| `POST` | `/evaluate` | Run the fixed task suite and write reports. |
-| `GET` | `/health` | Provider, DB, checkpointer, queue status. |
+| `POST` | `/memory/{user_id}` | Write a fact. Requires `admin` or `operator`. |
+| `DELETE` | `/memory/{user_id}` | Delete user facts, or one case with `?case_id=`. Requires `admin`. |
+| `POST` | `/jobs` | Enqueue an allowed job type with an idempotency key. Requires `admin` or `operator`. |
+| `GET` | `/jobs`, `/jobs/{id}` | Inspect status and attempt history; list supports pagination. |
+| `POST` | `/jobs/run-due` | Process due jobs (local backend). Requires `admin` or `operator`. |
+| `GET` | `/metrics` | In-process counters plus task/job/memory counts. Requires `admin`. |
+| `POST` | `/admin/reconcile` | Expire stale approvals, recover leases, repair approved work. Requires `admin`. |
+| `DELETE` | `/admin/users/{user_id}/data` | Purge a user's tasks, memory, approvals and refunds. Requires `admin`. |
+| `POST` | `/evaluate` | Run the fixed task suite and write reports. Requires `admin`. |
+| `GET` | `/health` | Provider, DB, checkpointer, queue, auth mode, and serverless status. |
+
+When `API_KEY` / `API_KEYS` is set, every route except `/health` and the docs
+requires `X-API-Key`. Without a key the app runs in demo mode and
+`X-User-Id` only scopes reads; it is not authentication. See
+[`docs/deployment.md`](docs/deployment.md#7-optional-api-key-auth-with-roles).
 
 ### Example: high-value refund pauses
 
@@ -406,16 +450,19 @@ later expectations.
 .venv/bin/python -m app.evaluation.runner --provider gemini
 ```
 
-Reports are written to `reports/evaluation_<provider>_<timestamp>.json` and
-`.md`, including the dataset SHA-256, provider actually used, per-task results,
-approval confusion matrix, routing confusion matrix, queue scenarios, and
-latency. There are no paid API costs.
+Reports are written to `backend/reports/evaluation_<provider>_<timestamp>.json`
+and `.md` (paths resolve relative to `backend/`), including the dataset
+SHA-256, provider actually used, per-task results, approval confusion matrix,
+routing confusion matrix, queue scenarios, and latency. Generated reports are
+gitignored except the committed rule-based baseline; there are no paid API
+costs.
 
 ### Measured results
 
 <!-- RESULTS:START -->
-All three runs use the same 41 tasks and the same report generator. Report paths
-are real files in `reports/`.
+All three runs used the same 41 tasks and the same report generator. The
+rule-based baseline is committed under `backend/reports/`; the model reports
+were generated during development with the operator's local/free-tier providers.
 
 | Metric | Rule-based baseline | Ollama `qwen2.5:7b` | Gemini `2.5-flash` |
 |---|---|---|---|
@@ -435,10 +482,10 @@ are real files in `reports/`.
 
 Gemini was run with `GEMINI_MIN_INTERVAL_SECONDS=6` to stay inside the free
 tier's requests-per-minute quota; it completed with zero HTTP 429s and zero
-routing fallbacks. Reports:
-`reports/evaluation_rulebased_20261207T042913Z.md`,
-`reports/evaluation_ollama_qwen2.5_7b_20261207T042642Z.md`, and
-`reports/evaluation_gemini_gemini-2.5-flash_20261207T062147Z.md`.
+routing fallbacks. The committed baseline report is
+`backend/reports/evaluation_rulebased_20261208T070828Z.md`; the Ollama and
+Gemini reports stayed local because generated reports are gitignored. Re-run
+the commands above to reproduce them.
 
 **What the model actually got wrong** (kept in the report, not smoothed over):
 
@@ -557,7 +604,7 @@ backend/
   data/
     synthetic/support_data.json
     evaluation/support_tasks.jsonl
-  tests/                78 pytest tests
+  tests/                85 pytest tests (83 passed, 2 skipped)
   index.py              Vercel Python entry point (FastAPI as a service)
   Dockerfile            backend image
   requirements.txt      Python runtime dependencies (Vercel and Docker)
@@ -598,11 +645,15 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
   system then falls back or fails safely rather than pretending.
 - The technical worker retrieves fixed KB articles by keyword; it does not
   browse or call a real support platform.
-- Optional API-key auth is built in (`API_KEY` / `API_KEYS`, sent as
-  `X-API-Key`), but there is no role-based access control and approval is
-  single-reviewer. Add reviewer roles before exposing the API widely.
-- The React console has no authentication of its own. Enable `API_KEY` and
-  serve it behind your own auth proxy before exposing real data.
+- Optional API-key auth is built in (`API_KEY` / `API_KEYS=key:role`, sent as
+  `X-API-Key`) with `admin`, `reviewer` and `operator` route guards. It is still
+  a shared-key model: keys are not per user, there is no login/session or key
+  rotation UI, and approval is single-reviewer rather than four-eyes.
+- The React console has no authentication of its own. `VITE_API_KEY` embeds one
+  key in the static bundle, so a public deployment should serve the console
+  behind your own auth proxy rather than relying on that key for real data.
+- Rate limiting is an in-process token bucket. Multiple replicas each enforce
+  their own budget; add an edge/gateway limit for a real deployment.
 - The queue's automatic in-process worker is disabled in tests to keep timing
   deterministic; API/UI jobs are processed by `/jobs/run-due` or the worker
   thread.
@@ -614,9 +665,10 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
   loudly when a call fails. Full evaluations should set
   `GEMINI_MIN_INTERVAL_SECONDS=6` to avoid HTTP 429s.
 
-**Next improvements:** authentication and reviewer roles, PostgreSQL for all
-repositories, a real ticket/CRM adapter behind the tool interface, and a
-CI-recorded model run with variance across seeds/temperatures.
+**Next improvements:** move business tables (not just checkpoints) to
+PostgreSQL, replace shared API keys with an identity provider and four-eyes
+approval, add a real ticket/CRM adapter behind the tool interface, and record a
+CI model run with variance across seeds/temperatures.
 
 ---
 
@@ -627,7 +679,8 @@ CI-recorded model run with variance across seeds/temperatures.
   this repository.
 - **Architecture:** Mermaid diagram above and
   [`docs/architecture.md`](docs/architecture.md).
-- **Evaluation:** 41 fixed tasks, generated JSON/Markdown reports in `reports/`.
+- **Evaluation:** 41 fixed tasks, JSON/Markdown reports in `backend/reports/`
+  (the committed rule-based baseline plus locally generated model runs).
 - **Deployment:** live on Vercel as one project (static console + FastAPI
   service), with Docker and Render variants in
   [`docs/deployment.md`](docs/deployment.md).
@@ -638,8 +691,9 @@ CI-recorded model run with variance across seeds/temperatures.
 
 - Built a LangGraph supervisor with billing and technical workers, SQLite
   checkpointing, structured routing validation, and a real `interrupt()` /
-  resume approval flow; added 80 pytest tests covering approval bypass,
-  approval resume, memory isolation, queue retries, and API contracts.
+  resume approval flow; added 85 pytest tests covering approval bypass,
+  approval resume and expiry, refund concurrency, memory isolation and pruning,
+  queue leases and retries, API contracts, and API-key roles.
 - Implemented a durable SQLite job queue with idempotency keys, exponential
   backoff, attempt history, and dead-lettering, plus a 41-task evaluation
   harness that generates provider-labelled JSON/Markdown reports and measured
@@ -653,7 +707,7 @@ CI-recorded model run with variance across seeds/temperatures.
 | Demo link or 60-second video | Script + transcript | `app.demo`, `docs/demo-transcript.txt` |
 | Architecture diagram | Complete | Mermaid diagram, `docs/architecture.md` |
 | Deployment path | Complete and live | <https://support-ops-assistant.vercel.app>, `vercel.json`, `docs/deployment.md` |
-| Evaluation table with measured numbers | Complete (rule-based; Ollama report linked) | `reports/`, evaluation section |
+| Evaluation table with measured numbers | Complete (rule-based report committed; model runs described) | `backend/reports/`, evaluation section |
 | Design decisions and rejected alternatives | Complete | "Design decisions" section |
 | One real failure and its fix | Complete | Evaluation isolation bug; approval replay hazard |
 | One-command local startup | Complete | `make docker-up`, `make demo` |

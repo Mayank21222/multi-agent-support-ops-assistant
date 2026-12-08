@@ -133,6 +133,41 @@ def test_validation_errors(client):
     assert client.post("/tasks", json={"user_id": "bad id", "message": "hi"}).status_code == 422
 
 
+def test_idempotency_header_returns_the_same_task(client):
+    payload = {
+        "user_id": "cust_001",
+        "message": "The mobile app crashes when I open sync.",
+    }
+    headers = {"Idempotency-Key": "api-idempotency-1"}
+    first = client.post("/tasks", json=payload, headers=headers)
+    second = client.post("/tasks", json=payload, headers=headers)
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["task_id"] == second.json()["task_id"]
+
+
+def test_api_key_roles_are_enforced(settings):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    settings.api_keys = "admin-key:admin,review-key:reviewer"
+    app = create_app(settings)
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert client.get("/tasks").status_code == 401
+        assert client.get("/tasks", headers={"X-API-Key": "wrong"}).status_code == 401
+
+        reviewer = {"X-API-Key": "review-key"}
+        assert client.get("/approvals", headers=reviewer).status_code == 200
+        forbidden = client.delete("/memory/cust_001", headers=reviewer)
+        assert forbidden.status_code == 403
+
+        admin = {"X-API-Key": "admin-key"}
+        assert client.delete("/memory/cust_001", headers=admin).status_code == 200
+        assert client.get("/metrics", headers=admin).status_code == 200
+
+
 def test_evaluate_endpoint_returns_real_report(client):
     response = client.post("/evaluate", json={"provider": "rulebased", "limit": 5})
     assert response.status_code == 200

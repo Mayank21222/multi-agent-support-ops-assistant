@@ -65,6 +65,21 @@ def test_double_decision_is_a_conflict(runtime):
         runtime.decide_approval(view.approval.approval_id, approve=True)
 
 
+def test_expired_approval_cannot_be_approved(runtime):
+    view = runtime.run_task(user_id="cust_001", message=HIGH)
+    with runtime.db._write_lock, runtime.db._connect() as conn:
+        conn.execute(
+            "UPDATE approvals SET expires_at=? WHERE approval_id=?",
+            ("2000-01-01T00:00:00+00:00", view.approval.approval_id),
+        )
+
+    with pytest.raises(ConflictError):
+        runtime.decide_approval(view.approval.approval_id, approve=True)
+
+    assert runtime.db.list_refunds("cust_001") == []
+    assert runtime.db.get_approval(view.approval.approval_id).status is ApprovalStatus.REJECTED
+
+
 def test_refund_under_limit_needs_no_approval(runtime):
     view = runtime.run_task(user_id="cust_001", message=LOW)
 

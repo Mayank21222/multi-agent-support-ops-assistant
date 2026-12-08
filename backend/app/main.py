@@ -7,10 +7,14 @@ runtime and translate domain errors to HTTP status codes.
 from __future__ import annotations
 
 import hmac
+import re
+import threading
+import time
+from collections import deque
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -112,29 +116,113 @@ def create_app(
         max_age=600,
     )
 
-    configured_keys = []
+    # ``API_KEY`` is an admin key. ``API_KEYS`` accepts "key" (admin) or
+    # "key:reviewer" / "key:operator" for least-privilege deployments.
+    key_roles: dict[str, str] = {}
     if _settings.api_key.strip():
-        configured_keys.append(_settings.api_key.strip())
+        key_roles.setdefault(_settings.api_key.strip(), "admin")
     for part in (_settings.api_keys or "").split(","):
         part = part.strip()
-        if part:
-            configured_keys.append(part)
-    configured_keys = list(dict.fromkeys(configured_keys))
+        if not part:
+            continue
+        key, _, role = part.partition(":")
+        key = key.strip()
+        role = (role or "admin").strip().lower()
+        if role not in {"admin", "reviewer", "operator"}:
+            role = "operator"
+        if key:
+            key_roles.setdefault(key, role)
+    auth_enabled = bool(key_roles)
+
+    # Small in-process token bucket. One instance is protected; a multi-replica
+    # deployment should also rate-limit at the edge (the docs say so).
+    rate_hits: dict[str, deque[float]] = {}
+    rate_lock = threading.Lock()
+
+    def _rate_limited(client: str) -> bool:
+        limit = int(_settings.rate_limit_per_minute)
+        if limit <= 0:
+            return False
+        now = time.monotonic()
+        with rate_lock:
+            bucket = rate_hits.setdefault(client, deque())
+            while bucket and now - bucket[0] > 60.0:
+                bucket.popleft()
+            if len(bucket) >= limit:
+                return True
+            bucket.append(now)
+            if len(rate_hits) > 4096:
+                # Bound memory on a busy public demo; drop the least recent.
+                for key in list(rate_hits)[:1024]:
+                    rate_hits.pop(key, None)
+        return False
 
     @app.middleware("http")
-    async def _api_key_guard(request: Request, call_next):
+    async def _guard(request: Request, call_next):
+        from fastapi.responses import JSONResponse
+
         public_paths = {"/health", "/docs", "/redoc", "/openapi.json"}
-        # Browser preflight requests never carry the API key.
-        if configured_keys and request.method != "OPTIONS" and request.url.path not in public_paths:
+        # Browser preflight requests never carry credentials or a body.
+        if request.method == "OPTIONS":
+            return await call_next(request)
+
+        if auth_enabled and request.url.path not in public_paths:
             supplied = request.headers.get("x-api-key", "")
             supplied_bytes = supplied.encode("utf-8")
-            if not any(
-                hmac.compare_digest(supplied_bytes, key.encode("utf-8")) for key in configured_keys
-            ):
-                from fastapi.responses import JSONResponse
-
+            role = None
+            for key, key_role in key_roles.items():
+                if hmac.compare_digest(supplied_bytes, key.encode("utf-8")):
+                    role = key_role
+                    break
+            if role is None:
                 return JSONResponse(status_code=401, content={"detail": "Invalid or missing API key"})
+            request.state.api_role = role
+        else:
+            # No keys configured: local demo mode. The role is recorded but not
+            # a security boundary; identity headers only scope data.
+            request.state.api_role = "admin"
+
+        length = request.headers.get("content-length")
+        if length:
+            try:
+                if int(length) > _settings.max_request_bytes:
+                    return JSONResponse(
+                        status_code=413,
+                        content={"detail": "Request body is too large."},
+                    )
+            except ValueError:
+                return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length."})
+
+        client = request.client.host if request.client else "anonymous"
+        if _rate_limited(client):
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Too many requests; retry shortly."},
+                headers={"Retry-After": "60"},
+            )
         return await call_next(request)
+
+    def current_role(request: Request) -> str:
+        return getattr(request.state, "api_role", "admin")
+
+    def require_roles(*roles: str):
+        def _dependency(request: Request) -> str:
+            role = current_role(request)
+            if role not in roles:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"This action requires one of: {', '.join(roles)}.",
+                )
+            return role
+
+        return _dependency
+
+    def identity_user(request: Request) -> str:
+        if _settings.allow_identity_headers:
+            supplied = (request.headers.get("x-user-id") or "").strip()
+            if re.fullmatch(r"[a-zA-Z0-9_.-]{3,64}", supplied):
+                return supplied
+        return _settings.default_user_id
 
     def get_runtime(request: Request) -> Runtime:
         rt = getattr(request.app.state, "runtime", None)
@@ -166,21 +254,39 @@ def create_app(
 
     # ------------------------------------------------------------------ tasks
     @app.post("/tasks", response_model=TaskView)
-    def create_task(payload: TaskCreateRequest, rt: Runtime = Depends(get_runtime)) -> TaskView:
+    def create_task(
+        payload: TaskCreateRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        rt: Runtime = Depends(get_runtime),
+    ) -> TaskView:
         return rt.run_task(
             user_id=payload.user_id,
             message=payload.message,
             case_id=payload.case_id,
             thread_id=payload.thread_id,
+            idempotency_key=(
+                idempotency_key or payload.idempotency_key or ""
+            ).strip()
+            or None,
         )
 
     @app.get("/tasks", response_model=list[TaskRecord])
     def list_tasks(
+        request: Request,
         limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
         user_id: str | None = Query(default=None, max_length=64),
+        status: str | None = Query(default=None, max_length=40),
         rt: Runtime = Depends(get_runtime),
     ) -> list[TaskRecord]:
-        return rt.list_tasks(limit=limit, user_id=user_id)
+        # An explicit X-User-Id scopes the list without hiding everything behind
+        # an account system; admins can still pass ?user_id explicitly.
+        if user_id is None and request.headers.get("x-user-id"):
+            user_id = identity_user(request)
+        return rt.list_tasks(
+            limit=limit, user_id=user_id, offset=offset, status=status
+        )
 
     @app.get("/tasks/{task_id}", response_model=TaskView)
     def get_task(task_id: str, rt: Runtime = Depends(get_runtime)) -> TaskView:
@@ -205,17 +311,36 @@ def create_app(
 
     # -------------------------------------------------------------- approvals
     @app.get("/approvals/pending", response_model=list[ApprovalRecord])
-    def pending_approvals(rt: Runtime = Depends(get_runtime)) -> list[ApprovalRecord]:
-        return rt.pending_approvals()
+    def pending_approvals(
+        user_id: str | None = Query(default=None, max_length=64),
+        limit: int = Query(default=100, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        rt: Runtime = Depends(get_runtime),
+    ) -> list[ApprovalRecord]:
+        return rt.list_approvals(
+            ApprovalStatus.PENDING, user_id=user_id, limit=limit, offset=offset
+        )
 
     @app.get("/approvals", response_model=list[ApprovalRecord])
     def list_approvals(
         status: Literal["pending", "approved", "rejected"] | None = Query(default=None),
+        user_id: str | None = Query(default=None, max_length=64),
+        limit: int = Query(default=100, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
         rt: Runtime = Depends(get_runtime),
     ) -> list[ApprovalRecord]:
-        return rt.list_approvals(ApprovalStatus(status) if status else None)
+        return rt.list_approvals(
+            ApprovalStatus(status) if status else None,
+            user_id=user_id,
+            limit=limit,
+            offset=offset,
+        )
 
-    @app.post("/approvals/{approval_id}/decision", response_model=TaskView)
+    @app.post(
+        "/approvals/{approval_id}/decision",
+        response_model=TaskView,
+        dependencies=[Depends(require_roles("admin", "reviewer"))],
+    )
     def decide_approval(
         approval_id: str,
         payload: ApprovalDecisionRequest,
@@ -238,7 +363,11 @@ def create_app(
     ) -> list[MemoryFact]:
         return rt.recall(user_id, case_id=case_id, all_scopes=all_scopes)
 
-    @app.post("/memory/{user_id}", response_model=MemoryFact)
+    @app.post(
+        "/memory/{user_id}",
+        response_model=MemoryFact,
+        dependencies=[Depends(require_roles("admin", "operator"))],
+    )
     def write_memory(
         user_id: str, payload: MemoryWriteRequest, rt: Runtime = Depends(get_runtime)
     ) -> MemoryFact:
@@ -250,7 +379,10 @@ def create_app(
             category=payload.category,
         )
 
-    @app.delete("/memory/{user_id}")
+    @app.delete(
+        "/memory/{user_id}",
+        dependencies=[Depends(require_roles("admin"))],
+    )
     def delete_memory(
         user_id: str,
         case_id: str | None = Query(default=None),
@@ -260,8 +392,24 @@ def create_app(
         return {"user_id": user_id, "case_id": case_id, "deleted": deleted}
 
     # ------------------------------------------------------------------- jobs
-    @app.post("/jobs", response_model=JobCreateResponse)
+    @app.post(
+        "/jobs",
+        response_model=JobCreateResponse,
+        dependencies=[Depends(require_roles("admin", "operator"))],
+    )
     def create_job(payload: JobCreateRequest, rt: Runtime = Depends(get_runtime)) -> JobCreateResponse:
+        allowed = _settings.allowed_job_types
+        # Only enqueue handlers this deployment actually registers. A typo would
+        # otherwise sit in the queue until it dead-letters as "no handler".
+        handler_types = set(rt.job_worker.handlers) if rt.job_worker else set(allowed)
+        if payload.job_type not in (allowed & handler_types):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Unknown job type {payload.job_type!r}. "
+                    f"Allowed: {', '.join(sorted(handler_types)) or '(none)'}."
+                ),
+            )
         job, created = rt.enqueue_job(
             idempotency_key=payload.idempotency_key,
             job_type=payload.job_type,
@@ -274,10 +422,13 @@ def create_app(
     def list_jobs(
         status: str | None = Query(default=None),
         limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
         include_history: bool = Query(default=False),
         rt: Runtime = Depends(get_runtime),
     ) -> list[JobRecord]:
-        return rt.list_jobs(status=status, limit=limit, include_history=include_history)
+        return rt.list_jobs(
+            status=status, limit=limit, include_history=include_history, offset=offset
+        )
 
     @app.get("/jobs/{job_id}", response_model=JobRecord)
     def get_job(job_id: str, rt: Runtime = Depends(get_runtime)) -> JobRecord:
@@ -286,7 +437,10 @@ def create_app(
             raise NotFoundError(job_id)
         return job
 
-    @app.post("/jobs/run-due")
+    @app.post(
+        "/jobs/run-due",
+        dependencies=[Depends(require_roles("admin", "operator"))],
+    )
     def run_due_jobs(rt: Runtime = Depends(get_runtime)) -> dict[str, Any]:
         runs = rt.run_due_jobs()
         return {
@@ -303,8 +457,28 @@ def create_app(
             ],
         }
 
+    # --------------------------------------------------------------- ops
+    @app.get("/metrics", dependencies=[Depends(require_roles("admin"))])
+    def metrics(rt: Runtime = Depends(get_runtime)) -> dict[str, Any]:
+        return rt.metrics()
+
+    @app.post("/admin/reconcile", dependencies=[Depends(require_roles("admin"))])
+    def reconcile(rt: Runtime = Depends(get_runtime)) -> dict[str, Any]:
+        return rt.reconcile()
+
+    @app.delete(
+        "/admin/users/{user_id}/data",
+        dependencies=[Depends(require_roles("admin"))],
+    )
+    def purge_user_data(user_id: str, rt: Runtime = Depends(get_runtime)) -> dict[str, Any]:
+        return {"user_id": user_id, "deleted": rt.purge_user_data(user_id)}
+
     # ------------------------------------------------------------- evaluation
-    @app.post("/evaluate", response_model=EvaluationSummary)
+    @app.post(
+        "/evaluate",
+        response_model=EvaluationSummary,
+        dependencies=[Depends(require_roles("admin"))],
+    )
     def evaluate(
         payload: EvaluationRequest, rt: Runtime = Depends(get_runtime)
     ) -> EvaluationSummary:

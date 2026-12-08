@@ -8,6 +8,7 @@ is in ``base.JobQueue`` and a Celery adapter is provided for distributed use.
 
 from __future__ import annotations
 
+import os
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -57,7 +58,16 @@ class SQLiteJobQueue(JobQueue):
         return self.db.list_jobs(status=status, limit=limit, include_history=include_history)
 
     def claim_due(self, now: str | None = None) -> tuple[JobRecord, int] | None:
-        return self.db.claim_due_job(now)
+        return self.db.claim_due_job(
+            now,
+            worker_id=f"local:{os.getpid()}",
+            lease_seconds=self.settings.queue_lease_seconds,
+        )
+
+    def heartbeat(self, job_id: str, attempt_number: int) -> bool:
+        return self.db.heartbeat_job(
+            job_id, attempt_number, self.settings.queue_lease_seconds
+        )
 
     def complete(
         self, job_id: str, attempt_number: int, result: dict[str, Any]
@@ -121,6 +131,22 @@ class LocalJobWorker:
                 worker=job.job_type,
             )
             return JobRun(updated, attempt_number, updated.status, updated.last_error)
+        # Keep the lease alive while a long handler runs. Without this, another
+        # worker could reclaim and run the same job after the lease expires.
+        stop_heartbeat = threading.Event()
+        lease_seconds = self.settings.queue_lease_seconds
+
+        def _heartbeat() -> None:
+            while not stop_heartbeat.wait(max(1.0, lease_seconds / 3)):
+                try:
+                    self.queue.heartbeat(job.job_id, attempt_number)
+                except Exception:  # noqa: BLE001 - a heartbeat miss is not fatal
+                    logger.warning(
+                        "Job heartbeat failed", extra={"event": "job_heartbeat_error"}
+                    )
+
+        heartbeat_thread = threading.Thread(target=_heartbeat, daemon=True)
+        heartbeat_thread.start()
         try:
             result = handler(job.payload, attempt_number)
             if not isinstance(result, dict):
@@ -149,6 +175,9 @@ class LocalJobWorker:
                 level=30,
             )
             return JobRun(updated, attempt_number, updated.status, error)
+        finally:
+            stop_heartbeat.set()
+            heartbeat_thread.join(timeout=1.0)
 
     def run_forever(self, stop_event: threading.Event) -> None:
         while not stop_event.is_set():

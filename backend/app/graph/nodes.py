@@ -50,7 +50,7 @@ from ..schemas import (
     WorkerStatus,
 )
 from ..tools import ToolError, Toolbox
-from ..utils import mask_sensitive, stable_id, utcnow_iso
+from ..utils import iso_after, mask_sensitive, stable_id, utcnow_iso
 from .state import WorkflowState
 
 logger = get_logger(__name__)
@@ -256,6 +256,7 @@ def validate_input_node(state: WorkflowState, deps: GraphDeps) -> Command:
                 "approval_decision": None,
                 "last_result_turn": None,
                 "active_worker": None,
+                "result_retry_count": 0,
             }
         )
     logs = [
@@ -399,6 +400,7 @@ def supervisor_node(state: WorkflowState, deps: GraphDeps) -> Command:
         clarification_count=int(state.get("clarification_count", 0)),
         user_id=state.get("user_id", ""),
         case_id=state.get("case_id", ""),
+        task_brief=state.get("task_brief", ""),
     )
     fallback_used = False
     try:
@@ -458,6 +460,9 @@ def supervisor_node(state: WorkflowState, deps: GraphDeps) -> Command:
         "execution_log": logs,
         "route_history": [route_entry],
         "route": decision.action.value,
+        # Carry the supervisor's short rationale to the worker prompts. It is
+        # model-authored text, so the prompts still wrap it as untrusted data.
+        "task_brief": decision.reason,
         "memory_context": [_fact_dump(fact) for fact in facts],
         "memory_used": [_fact_dump(fact) for fact in facts],
         "provider": deps.provider.name,
@@ -573,7 +578,12 @@ def billing_worker_node(state: WorkflowState, deps: GraphDeps) -> Command:
 
     try:
         raw_intent = deps.provider.extract_refund(
-            BillingContext(request=state.get("request", ""), customer=customer, memory=memory)
+            BillingContext(
+                request=state.get("request", ""),
+                customer=customer,
+                memory=memory,
+                task_brief=state.get("task_brief", ""),
+            )
         )
         intent = raw_intent if isinstance(raw_intent, RefundIntent) else RefundIntent.model_validate(raw_intent)
     except Exception as exc:  # noqa: BLE001
@@ -752,6 +762,7 @@ def billing_worker_node(state: WorkflowState, deps: GraphDeps) -> Command:
             },
             status=ApprovalStatus.PENDING,
             requested_at=now,
+            expires_at=iso_after(now, deps.settings.approval_ttl_hours * 3600),
         )
         deps.db.create_approval(approval)
         deps.db.add_case_note(
@@ -890,7 +901,11 @@ def technical_worker_node(state: WorkflowState, deps: GraphDeps) -> Command:
 
     try:
         raw_intent = deps.provider.extract_issue(
-            TechnicalContext(request=state.get("request", ""), memory=memory)
+            TechnicalContext(
+                request=state.get("request", ""),
+                memory=memory,
+                task_brief=state.get("task_brief", ""),
+            )
         )
         intent = raw_intent if isinstance(raw_intent, IssueIntent) else IssueIntent.model_validate(raw_intent)
     except Exception as exc:  # noqa: BLE001
@@ -1349,13 +1364,39 @@ def validate_result_node(state: WorkflowState, deps: GraphDeps) -> Command:
         "execution_log": logs,
     }
     if not valid:
-        update.update(
-            {
-                "worker_results": [result.model_dump(mode="json")],
-                "last_result_turn": state.get("turn", 1),
-                "errors": [{"code": "invalid_worker_output", "message": error or ""}],
-            }
+        retries = int(state.get("result_retry_count", 0))
+        max_retries = int(
+            state.get("max_result_retries", deps.settings.max_result_retries)
         )
+        # One bounded re-route gives a transient malformed model response a
+        # chance without trusting it and without looping forever.
+        if retries < max_retries:
+            logs.append(
+                _event(
+                    state,
+                    "validate_result",
+                    "result_retry",
+                    step,
+                    attempt=retries + 1,
+                    max_retries=max_retries,
+                )
+            )
+            update.update(
+                {
+                    "result_retry_count": retries + 1,
+                    "last_result_turn": None,
+                    "worker_results": [result.model_dump(mode="json")],
+                    "errors": [{"code": "invalid_worker_output", "message": error or ""}],
+                }
+            )
+        else:
+            update.update(
+                {
+                    "worker_results": [result.model_dump(mode="json")],
+                    "last_result_turn": state.get("turn", 1),
+                    "errors": [{"code": "invalid_worker_output", "message": error or ""}],
+                }
+            )
     return Command(goto="supervisor", update=update)
 
 
@@ -1459,10 +1500,15 @@ def memory_update_node(state: WorkflowState, deps: GraphDeps) -> dict[str, Any]:
     now = utcnow_iso()
     saved: list[str] = []
     errors: list[dict[str, Any]] = []
+    seen: set[tuple[str | None, str, str]] = set()
 
     for raw in state.get("facts_learned", []):
         try:
             candidate = FactCandidate.model_validate(raw)
+            identity = (candidate.scope, candidate.key, candidate.value)
+            if identity in seen:
+                continue
+            seen.add(identity)
             deps.memory.remember_candidate(
                 state["user_id"],
                 candidate,

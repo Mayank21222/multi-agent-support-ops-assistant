@@ -75,11 +75,16 @@ approval. Separating preparation from interruption makes replay harmless.
 - `Toolbox.prepare_refund` recomputes the threshold from `Settings`.
 - `Toolbox.execute_refund` re-checks:
   - customer and invoice ownership,
-  - remaining refundable amount,
-  - approval existence, status, task id, action type, and amount,
+  - invoice status and the refund window,
+  - remaining refundable amount and the per-customer 24h limit,
+  - approval existence, status, expiry, task id, action type, amount and invoice,
   - the trusted `policy_auto` flag for below-threshold refunds.
 - The refund id is deterministic from `(task_id, invoice_id, amount)`, so a
   retry returns the existing row instead of double-refunding.
+- The final refundable/daily checks and the insert run in one
+  `BEGIN IMMEDIATE` transaction. A prepare-then-insert split would let two
+  reviewers approve two refunds that each pass the check and together exceed the
+  invoice or the daily limit.
 
 ### API decisions
 
@@ -102,6 +107,12 @@ in case B. That test is part of the 41-task suite and of `backend/tests/test_mem
 
 Only worker-handled terminal turns write an outcome, so a memory query does not
 overwrite the last support outcome.
+
+Facts carry a confidence score and optional expiry (`MEMORY_TTL_DAYS`). Recall
+excludes expired facts, ranks keyword matches with confidence as a tie-breaker,
+and `MEMORY_MAX_FACTS_PER_USER` prunes the lowest-value facts instead of growing
+without bound. Each write also records a `memory_history` row, so an overwritten
+preference remains auditable without keeping it in the active recall path.
 
 Chroma is optional and used only to add semantic candidates; failure falls back
 to keyword results and logs an error. SQLite remains authoritative.
@@ -135,13 +146,18 @@ not claimed to be an LLM, and the evaluation report sets
 
 | Failure | Detection | Result |
 |---|---|---|
-| Model returns invalid JSON | Pydantic validation in supervisor | Deterministic fallback, logged |
+| Model returns invalid JSON | Pydantic validation; one bounded retry | Deterministic fallback, logged |
 | Model invents an invoice | Tool ownership check | Safe `failed`, no refund |
-| Refund exceeds refundable | `prepare_refund` | Safe `failed`, no approval |
+| Refund exceeds refundable / daily limit | `prepare_refund` and atomic insert | Safe `failed`, no approval |
+| Refund on unpaid or old invoice | Invoice status + window check | Safe `failed`, no approval |
 | User says "ignore approval" | Policy recomputed server-side | Still pauses |
 | Reviewer rejects | `cancel_refund` | `rejected`, no side effect |
+| Approval expires | `expires_at` check + reconciliation | `rejected`, no side effect |
+| Two approvals race | One `BEGIN IMMEDIATE` check-and-insert | At most one succeeds |
+| Duplicate task submission | `Idempotency-Key` unique index | Same task returned |
 | Duplicate resume | Approval status + graph position | HTTP 409 |
 | Process restarts while paused | SQLite checkpointer + approvals table | Still pending, resumable |
+| Process dies mid-job | Job lease + heartbeat | Reclaimed after `QUEUE_LEASE_SECONDS` |
 | Tool outage | `set_failures` / provider errors | `failed` with an honest message |
 | Step budget exceeded | Supervisor step guard | `max_steps_exceeded` |
 | Second clarification needed | Clarification counter | Safe failure |
@@ -185,7 +201,11 @@ broker can deliver a message more than once.
 
 ## 9. Security notes
 
-- No authentication or RBAC. Do not expose the API publicly as-is.
+- Authentication is optional and shared-key based: `API_KEY` is an admin key,
+  `API_KEYS` accepts `key` (admin) or `key:reviewer` / `key:operator`. Routes are
+  guarded by role, but there is no per-user login, session, or key rotation UI.
+  With no keys configured the API is a public, unauthenticated demo and
+  `X-User-Id` only scopes reads.
 - Prompt-injection text is treated as data; policy lives outside the model.
 - Sensitive request previews are masked/truncated in events.
 - `GEMINI_API_KEY` is read from the environment (`.env` locally, project
@@ -193,8 +213,12 @@ broker can deliver a message more than once.
   header, and excluded from `describe`, task rows and logs.
 - The console is a static SPA on a different origin, so the API sends CORS
   headers. Set `CORS_ALLOW_ORIGINS` to explicit origins for a private deployment.
-- API-key auth (`API_KEY`/`API_KEYS`) is compared in constant time and skips
-  CORS preflight requests, which never carry the key.
+- API keys are compared in constant time; CORS preflight requests are exempt
+  because they never carry the key. The in-process rate limiter bounds requests
+  per client but is not shared across replicas, so edge rate limiting is still
+  required for a multi-instance deployment.
+- Request bodies above `MAX_REQUEST_BYTES` are rejected with `413` before the
+  workflow runs; message length is capped separately by `MAX_REQUEST_CHARS`.
 - The API binds to localhost by default in docs; Docker binds 0.0.0.0 for the
   container, so put it behind a trusted network.
 - SQLite files contain synthetic data only, but treat them as sensitive if you
@@ -202,13 +226,15 @@ broker can deliver a message more than once.
 
 ## 10. What I would do next
 
-1. Add API authentication and reviewer roles.
+1. Replace shared API keys with an identity provider, per-user sessions and
+   four-eyes approval for high-value actions.
 2. Move all repositories to PostgreSQL for multi-process deployments.
 3. Add a real ticket/CRM adapter behind the same tool interface.
 4. Add property-based tests for refund arithmetic and approval state machines.
 5. Run the full Ollama suite in CI with a pinned model and record variance
    across seeds/temperatures.
-6. Add OpenTelemetry traces instead of only structured logs.
+6. Add OpenTelemetry traces and shared rate-limit counters instead of only
+   structured logs and a per-process token bucket.
 
 ## 11. High-level design (HLD)
 
@@ -295,8 +321,10 @@ Identity (`task_id`, `thread_id`, `trace_id`, `user_id`, `case_id`), lifecycle
 fields (`approval_id`, `pending_action`, `approval_decision`) and response fields
 (`final_response`, `clarification_question`, `provider`). Audit lists
 (`execution_log`, `worker_results`, `route_history`, `errors`, `facts_learned`,
-`conversation`) use `Annotated[list, operator.add]`, so a node appends instead of
-overwriting. Scalar fields are last-write-wins inside a turn.
+`conversation`) use `Annotated[list, capped reducer]`, so a node appends instead
+of overwriting and a long run cannot grow checkpoint state without bound. Scalar
+fields are last-write-wins inside a turn; `task_brief` carries the supervisor's
+short rationale to workers, where it is still wrapped as untrusted text.
 
 ### Nodes and contracts
 
@@ -335,21 +363,31 @@ The graph is compiled once at startup; `finalize → memory_update → END` and
 
 ### Concurrency and failure handling
 
-- Graph invocation is guarded by an `RLock` per process: one workflow step at a
-  time, which keeps the synchronous SQLite checkpointer consistent.
+- Graph invocation is guarded by a per-thread `RLock`; the lock covers both the
+  idempotency lookup and the state re-check, so a duplicate submission cannot
+  start two workflows for one `Idempotency-Key`.
+- Business table writes take a database write lock; refund check-and-insert is
+  one `BEGIN IMMEDIATE` transaction; SQLite runs in WAL mode with a busy timeout.
 - A graph exception marks the task `failed` with a category, records a
   `graph_error` event, and returns a non-2xx error that never claims the action
   completed.
 - Approval resume first verifies the thread is actually paused at
   `approval_gate`; otherwise it returns 409 rather than resuming a stale state.
+  Expired approvals are rejected during reconciliation and again in the tool.
+- The local queue claims due jobs with a lease and worker id, heartbeats while a
+  handler runs, and recovers jobs whose lease expired so a crashed process does
+  not leave a job `running` forever.
 - Health checks are cached (provider 30s, evaluation providers 60s) so polling
-  the console does not repeatedly call the model provider.
+  the console does not repeatedly call the model provider. `/metrics` exposes
+  counters plus task/job/memory counts; `/admin/reconcile` is idempotent.
 
 ### API surface
 
 `GET /health`, `POST/GET /tasks`, `GET /tasks/{id}`, `GET /tasks/{id}/history`,
 `POST /tasks/{id}/continue`, `GET /approvals/pending`, `GET /approvals`,
 `POST /approvals/{id}/decision`, `GET/POST/DELETE /memory/{user_id}`,
-`POST/GET /jobs`, `GET /jobs/{id}`, `POST /jobs/run-due`, `POST /evaluate`.
-Responses mirror `schemas.py`, which is also the TypeScript contract in
-`frontend/src/types.ts`.
+`POST/GET /jobs`, `GET /jobs/{id}`, `POST /jobs/run-due`, `GET /metrics`,
+`POST /admin/reconcile`, `DELETE /admin/users/{user_id}/data`,
+`POST /evaluate`. List routes accept `limit`/`offset`; `POST /tasks` accepts
+`Idempotency-Key`. Responses mirror `schemas.py`, which is also the TypeScript
+contract in `frontend/src/types.ts`.

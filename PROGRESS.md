@@ -295,12 +295,16 @@ of the third option closes the menu and keeps focus on the trigger, and the
 
 ## Known issues and honest limitations
 
-- Optional API-key auth exists (`API_KEY` / `API_KEYS`); no RBAC and approval is single-reviewer.
+- Optional shared-key auth exists (`API_KEY` / `API_KEYS=key:role`) with
+  admin/reviewer/operator route guards. It is not a user identity system, has no
+  login/session or key-rotation UI, and approval is single-reviewer.
 - SQLite is single-writer; PostgreSQL is only implemented for checkpoints.
 - Celery, PostgreSQL, and Chroma adapters are implemented but not part of the
   default tested path.
-- The React console ships without its own authentication; enable `API_KEY`
-  and put it behind an auth proxy before real use.
+- The React console ships without its own authentication; `VITE_API_KEY` is
+  embedded in the static bundle, so put the console behind an auth proxy before
+  real use.
+- Rate limiting is per process, not shared across replicas.
 - The Vercel deployment stores SQLite in `/tmp` per function instance, so data
   resets on a cold start. Use Docker/Render with a persistent volume for
   durability.
@@ -438,8 +442,8 @@ of the third option closes the menu and keeps focus on the trigger, and the
 
 ## Next
 
-- Add authentication and reviewer roles.
 - Pin and CI-test a model run with recorded variance.
+- Move business tables to PostgreSQL and replace shared keys with real identities.
 - Add a real ticket/CRM adapter behind the tool interface.
 
 ## 2026-12-08 — Milestone 20: transcript, on-demand details, four sections
@@ -486,4 +490,44 @@ of the third option closes the menu and keeps focus on the trigger, and the
 - Verified: `npm run build` (43 modules, no type errors); headless Chrome
   restored a seeded session (request, reply, case) and rewrote the saved session
   after mount; Guide screenshot checked at 1280px.
+
+## 2026-12-08 — Milestone 22: hardening pass without new services
+
+Scope: close as many known limitations as possible using only code and existing
+free/local providers. No new account, paid API, or mandatory key was introduced.
+
+- **Refund policy is now a real policy.** Invoices must be in a refundable
+  status and inside `REFUND_WINDOW_DAYS`; refunds are capped by
+  `REFUND_DAILY_LIMIT_INR` per customer per 24h; pending approvals expire after
+  `APPROVAL_TTL_HOURS` and cannot execute. Execute re-checks the user, invoice,
+  expiry, amount and trusted `policy_auto` flag.
+- **Concurrency and idempotency.** The refundable/daily check and insert run in
+  one `BEGIN IMMEDIATE` transaction, closing the two-reviewer over-refund race.
+  `POST /tasks` accepts `Idempotency-Key`; the unique index plus a per-thread lock
+  and a post-race lookup return the original task instead of a 500.
+- **Queue recovery.** Claimed jobs carry a worker id and lease, long handlers
+  heartbeat, and stale leases are recovered by reconciliation. Task state lists
+  have capped reducers so a long run cannot grow checkpoints without bound;
+  malformed worker output gets one bounded retry.
+- **Memory lifecycle.** Facts have confidence, optional TTL, a per-user cap with
+  pruning, and a history table. Recall excludes expired facts and ranks keyword
+  relevance with confidence as a tie-breaker.
+- **Auth, limits and ops.** `API_KEYS=key:role` supports admin/reviewer/operator
+  guards on decisions, writes, admin and evaluation routes; keys are compared in
+  constant time. Added per-client rate limiting, request-size limits, pagination
+  on tasks/approvals/jobs, `/metrics`, `/admin/reconcile`, and an admin
+  user-data purge. Demo mode is explicit in health and the console.
+- **Provider and evaluation honesty.** Amount extraction scores candidates by
+  specificity and handles refund negation. The evaluation report records real
+  LLM/fallback counts, token usage, and `is_pure_llm_evaluation`, and no longer
+  labels a mixed run as pure model output.
+- **Frontend robustness.** Added an error boundary, non-JSON response handling,
+  safer storage parsing, and banners for serverless storage, missing auth, and
+  degraded dependencies. Health/types now include checkpointer, queue lease and
+  auth fields.
+- **Docs/config.** README, architecture, deployment, `.env.example` and the known
+  issues were updated to match actual behaviour and to keep the remaining
+  limitations explicit.
+- Verified: `pytest` (83 passed, 2 skipped), `npm run build` (tsc + Vite), and
+  `compileall`. The Vercel deployment remains an ephemeral-storage demo.
 

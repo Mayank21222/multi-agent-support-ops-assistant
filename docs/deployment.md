@@ -92,8 +92,9 @@ curl https://<your-app>.vercel.app/api/health
 - The queue worker thread is disabled; `POST /jobs/run-due` processes due jobs
   synchronously.
 - `POST /evaluate` refuses a full 41-task run because it cannot finish inside
-  the function timeout. The API returns `400` with the CLI command, and the
-  console caps the limit at 5 tasks (`/health` reports `serverless: true`).
+  the function timeout. The API returns `400` with the CLI command; a limited
+  run is allowed (`/health` reports `serverless: true`). The console no longer
+  embeds an evaluation runner.
 - A request that creates a task and a later request that lists tasks can land on
   different instances. The console is a demo of the workflow, not a durable
   store.
@@ -172,8 +173,28 @@ A high-value refund must pause. If it completes immediately, the deployment is
 using code or configuration that bypasses the approval gate; stop and inspect
 `REFUND_AUTO_APPROVAL_LIMIT_INR` and the tool-layer checks.
 
-## 7. Optional API-key auth
+## 7. Optional API-key auth with roles
 
-Set `API_KEY` (or `API_KEYS`, comma-separated) on the API and
-`VITE_API_KEY` at frontend build time. All non-health endpoints then require
-`X-API-Key`. CORS preflight requests are exempt so browsers can still negotiate.
+Set `API_KEY` (admin) and/or `API_KEYS` on the API, and `VITE_API_KEY` at
+frontend build time. `API_KEYS` is comma-separated; each entry is either a bare
+key (admin) or `key:role` where role is `admin`, `reviewer`, or `operator`:
+
+```dotenv
+API_KEY=replace-with-a-long-random-admin-key
+API_KEYS=review-key-1:reviewer,ops-key-1:operator
+RATE_LIMIT_PER_MINUTE=180
+MAX_REQUEST_BYTES=1000000
+```
+
+All non-health routes then require `X-API-Key`. Approval decisions require
+`admin` or `reviewer`; memory/job writes require `admin` or `operator`; memory
+deletion, `/metrics`, `/admin/*`, and `/evaluate` require `admin`. CORS
+preflight requests are exempt because they never carry the key.
+
+This is a shared-key scheme, not a user identity system: any holder of a
+reviewer key can decide any approval. Put the console behind real auth before
+using it with non-synthetic data. The in-process rate limiter applies per
+instance; add an edge limit when running multiple replicas.
+
+Leave all keys empty for the public demo. The console then shows a banner
+saying identity headers scope data but do not authenticate anyone.

@@ -3,6 +3,10 @@
 The LangGraph checkpointer has its own SQLite file. This database stores the
 business record. Both are local-first; PostgreSQL/Redis are optional production
 adapters documented in the README.
+
+The schema is migrated in place on startup. ``CREATE TABLE IF NOT EXISTS``
+alone cannot add columns to an existing demo database, so ``_migrate`` checks
+``PRAGMA table_info`` and adds the columns introduced by later versions.
 """
 
 from __future__ import annotations
@@ -27,6 +31,10 @@ from .schemas import (
 from .utils import iso_after, utcnow_iso
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tasks (
     task_id TEXT PRIMARY KEY,
     thread_id TEXT NOT NULL,
@@ -34,6 +42,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     user_id TEXT NOT NULL,
     case_id TEXT NOT NULL,
     request TEXT NOT NULL,
+    request_preview TEXT NOT NULL DEFAULT '',
+    idempotency_key TEXT,
     status TEXT NOT NULL,
     route TEXT,
     worker TEXT,
@@ -48,6 +58,8 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_idempotency ON tasks(user_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS task_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,12 +78,27 @@ CREATE TABLE IF NOT EXISTS memory_facts (
     key TEXT NOT NULL,
     value TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT 'general',
+    confidence REAL NOT NULL DEFAULT 1.0,
     source_task_id TEXT,
+    expires_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(user_id, scope, key)
 );
 CREATE INDEX IF NOT EXISTS idx_memory_user ON memory_facts(user_id, scope);
+
+CREATE TABLE IF NOT EXISTS memory_fact_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT '',
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'general',
+    confidence REAL NOT NULL DEFAULT 1.0,
+    source_task_id TEXT,
+    replaced_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_history ON memory_fact_history(user_id, key, id);
 
 CREATE TABLE IF NOT EXISTS approvals (
     approval_id TEXT PRIMARY KEY,
@@ -86,6 +113,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     context TEXT NOT NULL DEFAULT '{}',
     status TEXT NOT NULL,
     requested_at TEXT NOT NULL,
+    expires_at TEXT,
     decided_at TEXT,
     decided_by TEXT,
     decision_note TEXT
@@ -105,7 +133,7 @@ CREATE TABLE IF NOT EXISTS refunds (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_refunds_invoice ON refunds(invoice_id);
-CREATE INDEX IF NOT EXISTS idx_refunds_user ON refunds(user_id);
+CREATE INDEX IF NOT EXISTS idx_refunds_user ON refunds(user_id, created_at);
 
 CREATE TABLE IF NOT EXISTS case_notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -117,6 +145,14 @@ CREATE TABLE IF NOT EXISTS case_notes (
 );
 CREATE INDEX IF NOT EXISTS idx_notes_case ON case_notes(case_id, id);
 
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+    key TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS jobs (
     job_id TEXT PRIMARY KEY,
     idempotency_key TEXT NOT NULL UNIQUE,
@@ -126,12 +162,15 @@ CREATE TABLE IF NOT EXISTS jobs (
     attempts INTEGER NOT NULL DEFAULT 0,
     max_attempts INTEGER NOT NULL DEFAULT 3,
     next_run_at TEXT NOT NULL,
+    lease_expires_at TEXT,
+    worker_id TEXT,
     last_error TEXT,
     result TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_due ON jobs(status, next_run_at);
+CREATE INDEX IF NOT EXISTS idx_jobs_lease ON jobs(status, lease_expires_at);
 
 CREATE TABLE IF NOT EXISTS job_attempts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -144,6 +183,15 @@ CREATE TABLE IF NOT EXISTS job_attempts (
 );
 CREATE INDEX IF NOT EXISTS idx_attempts_job ON job_attempts(job_id, attempt_number);
 """
+
+
+class RefundLimitError(Exception):
+    """Raised when an atomic refund insert would violate a server-side limit."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
 
 
 class Database:
@@ -174,6 +222,40 @@ class Database:
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            self._migrate(conn)
+
+    @staticmethod
+    def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+        return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+    def _migrate(self, conn: sqlite3.Connection) -> None:
+        """Add columns introduced after the first demo schema, in place."""
+        additions: dict[str, dict[str, str]] = {
+            "tasks": {
+                "request_preview": "TEXT NOT NULL DEFAULT ''",
+                "idempotency_key": "TEXT",
+            },
+            "memory_facts": {
+                "confidence": "REAL NOT NULL DEFAULT 1.0",
+                "expires_at": "TEXT",
+            },
+            "approvals": {"expires_at": "TEXT"},
+            "jobs": {
+                "lease_expires_at": "TEXT",
+                "worker_id": "TEXT",
+            },
+        }
+        for table, columns in additions.items():
+            existing = self._columns(conn, table)
+            if not existing:
+                continue
+            for name, definition in columns.items():
+                if name not in existing:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+            (2, utcnow_iso()),
+        )
 
     # ------------------------------------------------------------------ tasks
     def upsert_task(self, **fields: Any) -> TaskRecord:
@@ -187,6 +269,7 @@ class Database:
                 "user_id",
                 "case_id",
                 "request",
+                "request_preview",
                 "status",
                 "route",
                 "worker",
@@ -212,7 +295,7 @@ class Database:
                 values = list(updates.values())
                 values.append(now)
                 values.append(task_id)
-                with self._connect() as conn:
+                with self._write_lock, self._connect() as conn:
                     conn.execute(
                         f"UPDATE tasks SET {assignments}, updated_at=? WHERE task_id=?", values
                     )
@@ -224,6 +307,8 @@ class Database:
                 "user_id": fields["user_id"],
                 "case_id": fields.get("case_id", task_id),
                 "request": fields["request"],
+                "request_preview": fields.get("request_preview", ""),
+                "idempotency_key": fields.get("idempotency_key"),
                 "status": fields.get("status", TaskStatus.RUNNING.value),
                 "route": fields.get("route"),
                 "worker": fields.get("worker"),
@@ -238,7 +323,7 @@ class Database:
             }
             columns = ", ".join(record)
             placeholders = ", ".join("?" for _ in record)
-            with self._connect() as conn:
+            with self._write_lock, self._connect() as conn:
                 conn.execute(
                     f"INSERT INTO tasks ({columns}) VALUES ({placeholders})",
                     list(record.values()),
@@ -263,35 +348,77 @@ class Database:
             ).fetchone()
         return _task_from_row(row) if row else None
 
-    def list_tasks(self, limit: int = 50, user_id: str | None = None) -> list[TaskRecord]:
+    def find_task_by_idempotency(self, user_id: str, key: str) -> TaskRecord | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM tasks WHERE user_id=? AND idempotency_key=? LIMIT 1",
+                (user_id, key),
+            ).fetchone()
+        return _task_from_row(row) if row else None
+
+    def list_tasks(
+        self,
+        limit: int = 50,
+        user_id: str | None = None,
+        *,
+        offset: int = 0,
+        status: str | None = None,
+    ) -> list[TaskRecord]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if user_id:
+            clauses.append("user_id=?")
+            params.append(user_id)
+        if status:
+            clauses.append("status=?")
+            params.append(status)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.extend([limit, max(0, offset)])
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM tasks{where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                params,
+            ).fetchall()
+        return [_task_from_row(row) for row in rows]
+
+    def count_tasks(self, user_id: str | None = None) -> int:
         with self._connect() as conn:
             if user_id:
-                rows = conn.execute(
-                    "SELECT * FROM tasks WHERE user_id=? ORDER BY created_at DESC LIMIT ?",
-                    (user_id, limit),
-                ).fetchall()
+                row = conn.execute("SELECT COUNT(*) AS n FROM tasks WHERE user_id=?", (user_id,)).fetchone()
             else:
-                rows = conn.execute(
-                    "SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?", (limit,)
-                ).fetchall()
-        return [_task_from_row(row) for row in rows]
+                row = conn.execute("SELECT COUNT(*) AS n FROM tasks").fetchone()
+        return int(row["n"])
+
+    def delete_task_data(self, task_id: str) -> int:
+        """Delete one task's business rows, but never an audit-in-progress."""
+        with self._write_lock, self._connect() as conn:
+            deleted = 0
+            for statement, params in (
+                ("DELETE FROM task_events WHERE task_id=?", (task_id,)),
+                ("DELETE FROM case_notes WHERE task_id=?", (task_id,)),
+                ("DELETE FROM approvals WHERE task_id=?", (task_id,)),
+                ("DELETE FROM refunds WHERE task_id=?", (task_id,)),
+                ("DELETE FROM tasks WHERE task_id=?", (task_id,)),
+            ):
+                deleted += conn.execute(statement, params).rowcount
+        return deleted
 
     # ----------------------------------------------------------------- events
     def add_event(
         self, task_id: str, trace_id: str, event: str, payload: dict[str, Any] | None = None
     ) -> None:
-        with self._connect() as conn:
+        with self._write_lock, self._connect() as conn:
             conn.execute(
                 "INSERT INTO task_events (task_id, trace_id, event, payload, created_at)"
                 " VALUES (?, ?, ?, ?, ?)",
                 (task_id, trace_id, event, json.dumps(payload or {}, default=str), utcnow_iso()),
             )
 
-    def list_events(self, task_id: str, limit: int = 500) -> list[dict[str, Any]]:
+    def list_events(self, task_id: str, limit: int = 500, offset: int = 0) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM task_events WHERE task_id=? ORDER BY id ASC LIMIT ?",
-                (task_id, limit),
+                "SELECT * FROM task_events WHERE task_id=? ORDER BY id ASC LIMIT ? OFFSET ?",
+                (task_id, limit, max(0, offset)),
             ).fetchall()
         return [
             {
@@ -312,30 +439,88 @@ class Database:
         *,
         case_id: str | None = None,
         category: str = "general",
+        confidence: float = 1.0,
         source_task_id: str | None = None,
+        expires_at: str | None = None,
+        max_facts: int | None = None,
     ) -> MemoryFact:
         scope = case_id or ""
         now = utcnow_iso()
         with self._write_lock, self._connect() as conn:
+            previous = conn.execute(
+                "SELECT * FROM memory_facts WHERE user_id=? AND scope=? AND key=?",
+                (user_id, scope, key),
+            ).fetchone()
+            if previous is not None and (
+                previous["value"] != value
+                or previous["category"] != category
+                or abs(float(previous["confidence"]) - float(confidence)) > 1e-9
+            ):
+                conn.execute(
+                    """
+                    INSERT INTO memory_fact_history
+                        (user_id, scope, key, value, category, confidence, source_task_id, replaced_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        user_id,
+                        scope,
+                        key,
+                        previous["value"],
+                        previous["category"],
+                        previous["confidence"],
+                        previous["source_task_id"],
+                        now,
+                    ),
+                )
             conn.execute(
                 """
                 INSERT INTO memory_facts
-                    (user_id, scope, key, value, category, source_task_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    (user_id, scope, key, value, category, confidence, source_task_id,
+                     expires_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id, scope, key) DO UPDATE SET
                     value=excluded.value,
                     category=excluded.category,
+                    confidence=excluded.confidence,
                     source_task_id=excluded.source_task_id,
+                    expires_at=excluded.expires_at,
                     updated_at=excluded.updated_at
                 """,
-                (user_id, scope, key, value, category, source_task_id, now, now),
+                (
+                    user_id,
+                    scope,
+                    key,
+                    value,
+                    category,
+                    float(confidence),
+                    source_task_id,
+                    expires_at,
+                    now,
+                    now,
+                ),
             )
             row = conn.execute(
                 "SELECT * FROM memory_facts WHERE user_id=? AND scope=? AND key=?",
                 (user_id, scope, key),
             ).fetchone()
+            if max_facts is not None:
+                self._prune_memory_locked(conn, user_id, max_facts)
         assert row is not None
         return _memory_from_row(row)
+
+    @staticmethod
+    def _prune_memory_locked(conn: sqlite3.Connection, user_id: str, max_facts: int) -> None:
+        count = conn.execute(
+            "SELECT COUNT(*) AS n FROM memory_facts WHERE user_id=?", (user_id,)
+        ).fetchone()["n"]
+        if int(count) > max_facts:
+            conn.execute(
+                "DELETE FROM memory_facts WHERE fact_id IN ("
+                " SELECT fact_id FROM memory_facts WHERE user_id=?"
+                " ORDER BY updated_at ASC LIMIT ?)",
+                (user_id, int(count) - max_facts),
+            )
 
     def recall(
         self,
@@ -346,9 +531,11 @@ class Database:
         include_global: bool = True,
         all_scopes: bool = False,
         limit: int = 50,
+        now: str | None = None,
     ) -> list[MemoryFact]:
-        clauses = ["user_id=?"]
-        params: list[Any] = [user_id]
+        now = now or utcnow_iso()
+        clauses = ["user_id=?", "(expires_at IS NULL OR expires_at > ?)"]
+        params: list[Any] = [user_id, now]
         if not all_scopes:
             if case_id:
                 if include_global:
@@ -373,6 +560,17 @@ class Database:
             rows = conn.execute(sql, params).fetchall()
         return [_memory_from_row(row) for row in rows]
 
+    def get_facts_by_ids(self, user_id: str, fact_ids: list[int]) -> list[MemoryFact]:
+        if not fact_ids:
+            return []
+        placeholders = ", ".join("?" for _ in fact_ids)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM memory_facts WHERE user_id=? AND fact_id IN ({placeholders})",
+                [user_id, *fact_ids],
+            ).fetchall()
+        return [_memory_from_row(row) for row in rows]
+
     def update_memory(
         self,
         user_id: str,
@@ -381,6 +579,8 @@ class Database:
         *,
         case_id: str | None = None,
         category: str | None = None,
+        confidence: float | None = None,
+        expires_at: str | None = None,
     ) -> MemoryFact | None:
         scope = case_id or ""
         assignments = ["value=?", "updated_at=?"]
@@ -388,6 +588,12 @@ class Database:
         if category is not None:
             assignments.append("category=?")
             params.append(category)
+        if confidence is not None:
+            assignments.append("confidence=?")
+            params.append(float(confidence))
+        if expires_at is not None:
+            assignments.append("expires_at=?")
+            params.append(expires_at)
         params.extend([user_id, scope, key])
         with self._write_lock, self._connect() as conn:
             cur = conn.execute(
@@ -422,6 +628,40 @@ class Database:
                 )
             return cur.rowcount
 
+    def memory_count(self, user_id: str | None = None) -> int:
+        with self._connect() as conn:
+            if user_id:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS n FROM memory_facts WHERE user_id=?", (user_id,)
+                ).fetchone()
+            else:
+                row = conn.execute("SELECT COUNT(*) AS n FROM memory_facts").fetchone()
+        return int(row["n"])
+
+    def memory_history(self, user_id: str, key: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            if key:
+                rows = conn.execute(
+                    "SELECT * FROM memory_fact_history WHERE user_id=? AND key=?"
+                    " ORDER BY id DESC LIMIT ?",
+                    (user_id, key, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM memory_fact_history WHERE user_id=? ORDER BY id DESC LIMIT ?",
+                    (user_id, limit),
+                ).fetchall()
+        return [dict(row) for row in rows]
+
+    def prune_memory(self, user_id: str, max_facts: int) -> int:
+        with self._write_lock, self._connect() as conn:
+            before = self.memory_count(user_id)
+            self._prune_memory_locked(conn, user_id, max_facts)
+            after = conn.execute(
+                "SELECT COUNT(*) AS n FROM memory_facts WHERE user_id=?", (user_id,)
+            ).fetchone()["n"]
+        return max(0, before - int(after))
+
     # --------------------------------------------------------------- approvals
     def create_approval(self, approval: ApprovalRecord) -> ApprovalRecord:
         with self._write_lock, self._connect() as conn:
@@ -430,8 +670,8 @@ class Database:
                 INSERT OR IGNORE INTO approvals
                     (approval_id, task_id, thread_id, user_id, case_id, action_type,
                      amount_inr, currency, reason, context, status, requested_at,
-                     decided_at, decided_by, decision_note)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     expires_at, decided_at, decided_by, decision_note)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     approval.approval_id,
@@ -446,6 +686,7 @@ class Database:
                     json.dumps(approval.context, default=str),
                     approval.status.value,
                     approval.requested_at,
+                    approval.expires_at,
                     approval.decided_at,
                     approval.decided_by,
                     approval.decision_note,
@@ -471,18 +712,28 @@ class Database:
         return _approval_from_row(row) if row else None
 
     def list_approvals(
-        self, status: ApprovalStatus | None = None, limit: int = 100
+        self,
+        status: ApprovalStatus | None = None,
+        limit: int = 100,
+        *,
+        user_id: str | None = None,
+        offset: int = 0,
     ) -> list[ApprovalRecord]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status:
+            clauses.append("status=?")
+            params.append(status.value)
+        if user_id:
+            clauses.append("user_id=?")
+            params.append(user_id)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.extend([limit, max(0, offset)])
         with self._connect() as conn:
-            if status:
-                rows = conn.execute(
-                    "SELECT * FROM approvals WHERE status=? ORDER BY requested_at DESC LIMIT ?",
-                    (status.value, limit),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT * FROM approvals ORDER BY requested_at DESC LIMIT ?", (limit,)
-                ).fetchall()
+            rows = conn.execute(
+                f"SELECT * FROM approvals{where} ORDER BY requested_at DESC LIMIT ? OFFSET ?",
+                params,
+            ).fetchall()
         return [_approval_from_row(row) for row in rows]
 
     def decide_approval(
@@ -501,6 +752,17 @@ class Database:
                 (status.value, utcnow_iso(), decided_by, note, approval_id),
             )
             return cur.rowcount == 1
+
+    def expire_stale_approvals(self, now: str | None = None) -> int:
+        now = now or utcnow_iso()
+        with self._write_lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE approvals SET status='rejected', decided_at=?, decided_by='system',"
+                " decision_note='Approval expired before a reviewer decided.'"
+                " WHERE status='pending' AND expires_at IS NOT NULL AND expires_at <= ?",
+                (now, now),
+            )
+            return cur.rowcount
 
     # ---------------------------------------------------------------- refunds
     def create_refund(
@@ -528,6 +790,81 @@ class Database:
         assert row is not None
         return dict(row)
 
+    def create_refund_atomic(
+        self,
+        *,
+        refund_id: str,
+        task_id: str,
+        user_id: str,
+        customer_id: str,
+        invoice_id: str,
+        amount_inr: float,
+        reason: str,
+        invoice_amount_inr: float,
+        daily_limit_inr: float | None = None,
+        daily_since_iso: str | None = None,
+    ) -> dict[str, Any]:
+        """Insert a refund only if every limit still holds, atomically.
+
+        Checking "remaining refundable" and then inserting in two separate
+        connections lets two concurrent approvals over-refund the same invoice.
+        Both checks and the insert now run inside one ``BEGIN IMMEDIATE``
+        transaction, so SQLite serialises the writers. Repeating the same
+        deterministic refund id is idempotent and returns the existing row.
+        """
+        with self._write_lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT * FROM refunds WHERE refund_id=?", (refund_id,)
+            ).fetchone()
+            if existing is not None:
+                return dict(existing)
+            refunded = conn.execute(
+                "SELECT COALESCE(SUM(amount_inr), 0) AS total FROM refunds"
+                " WHERE invoice_id=? AND status='executed'",
+                (invoice_id,),
+            ).fetchone()
+            remaining = float(invoice_amount_inr) - float(refunded["total"] or 0.0)
+            if amount_inr > remaining + 1e-9:
+                raise RefundLimitError(
+                    "amount_exceeds_refundable",
+                    f"Only ₹{max(remaining, 0.0):.2f} remains refundable for {invoice_id}.",
+                )
+            if daily_limit_inr is not None and daily_since_iso:
+                daily = conn.execute(
+                    "SELECT COALESCE(SUM(amount_inr), 0) AS total FROM refunds"
+                    " WHERE user_id=? AND status='executed' AND created_at >= ?",
+                    (user_id, daily_since_iso),
+                ).fetchone()
+                if float(daily["total"] or 0.0) + amount_inr > daily_limit_inr + 1e-9:
+                    raise RefundLimitError(
+                        "daily_limit_exceeded",
+                        f"Refund would exceed the ₹{daily_limit_inr:.2f} daily limit.",
+                    )
+            conn.execute(
+                """
+                INSERT INTO refunds
+                    (refund_id, task_id, user_id, customer_id, invoice_id, amount_inr,
+                     currency, reason, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'INR', ?, 'executed', ?)
+                """,
+                (
+                    refund_id,
+                    task_id,
+                    user_id,
+                    customer_id,
+                    invoice_id,
+                    amount_inr,
+                    reason,
+                    utcnow_iso(),
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM refunds WHERE refund_id=?", (refund_id,)
+            ).fetchone()
+        assert row is not None
+        return dict(row)
+
     def get_refund(self, refund_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM refunds WHERE refund_id=?", (refund_id,)).fetchone()
@@ -542,22 +879,42 @@ class Database:
             ).fetchone()
         return float(row["total"] or 0.0)
 
-    def list_refunds(self, user_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+    def refunded_total_for_user_since(self, user_id: str, since_iso: str) -> float:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(amount_inr), 0) AS total FROM refunds"
+                " WHERE user_id=? AND status='executed' AND created_at >= ?",
+                (user_id, since_iso),
+            ).fetchone()
+        return float(row["total"] or 0.0)
+
+    def list_refunds(
+        self, user_id: str | None = None, limit: int = 100, *, offset: int = 0
+    ) -> list[dict[str, Any]]:
         with self._connect() as conn:
             if user_id:
                 rows = conn.execute(
-                    "SELECT * FROM refunds WHERE user_id=? ORDER BY created_at DESC LIMIT ?",
-                    (user_id, limit),
+                    "SELECT * FROM refunds WHERE user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    (user_id, limit, max(0, offset)),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM refunds ORDER BY created_at DESC LIMIT ?", (limit,)
+                    "SELECT * FROM refunds ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    (limit, max(0, offset)),
                 ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_refunds_for_task(self, task_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM refunds WHERE task_id=? ORDER BY created_at DESC",
+                (task_id,),
+            ).fetchall()
         return [dict(row) for row in rows]
 
     # ------------------------------------------------------------- case notes
     def add_case_note(self, case_id: str, user_id: str, task_id: str, note: str) -> None:
-        with self._connect() as conn:
+        with self._write_lock, self._connect() as conn:
             conn.execute(
                 "INSERT INTO case_notes (case_id, user_id, task_id, note, created_at)"
                 " VALUES (?, ?, ?, ?, ?)",
@@ -584,9 +941,18 @@ class Database:
     ) -> tuple[JobRecord, bool]:
         now = utcnow_iso()
         with self._write_lock, self._connect() as conn:
-            cur = conn.execute(
+            existing = conn.execute(
+                "SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)
+            ).fetchone()
+            if existing is not None:
+                if existing["job_type"] != job_type:
+                    raise ValueError(
+                        "idempotency_key already belongs to a different job type"
+                    )
+                return self._job_with_history(existing), False
+            conn.execute(
                 """
-                INSERT OR IGNORE INTO jobs
+                INSERT INTO jobs
                     (job_id, idempotency_key, job_type, payload, status, attempts,
                      max_attempts, next_run_at, created_at, updated_at)
                 VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)
@@ -602,12 +968,9 @@ class Database:
                     now,
                 ),
             )
-            created = cur.rowcount == 1
-            row = conn.execute(
-                "SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)
-            ).fetchone()
+            row = conn.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
         assert row is not None
-        return self._job_with_history(row), created
+        return self._job_with_history(row), True
 
     def get_job(self, job_id: str) -> JobRecord | None:
         with self._connect() as conn:
@@ -620,26 +983,59 @@ class Database:
         return self._job_with_history(row) if row else None
 
     def list_jobs(
-        self, status: str | None = None, limit: int = 100, include_history: bool = False
+        self,
+        status: str | None = None,
+        limit: int = 100,
+        include_history: bool = False,
+        *,
+        offset: int = 0,
     ) -> list[JobRecord]:
         with self._connect() as conn:
             if status:
                 rows = conn.execute(
-                    "SELECT * FROM jobs WHERE status=? ORDER BY created_at DESC LIMIT ?",
-                    (status, limit),
+                    "SELECT * FROM jobs WHERE status=? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    (status, limit, max(0, offset)),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)
+                    "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    (limit, max(0, offset)),
                 ).fetchall()
         if include_history:
             return [self._job_with_history(row) for row in rows]
         return [_job_from_row(row) for row in rows]
 
-    def claim_due_job(self, now: str | None = None) -> tuple[JobRecord, int] | None:
+    def recover_stale_jobs(self, now: str | None = None) -> int:
+        """Return expired running leases to the pending queue."""
         now = now or utcnow_iso()
         with self._write_lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE jobs SET status='pending', lease_expires_at=NULL, worker_id=NULL,"
+                " last_error='Lease expired; job recovered for retry.', updated_at=?"
+                " WHERE status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?",
+                (now, now),
+            )
+            return cur.rowcount
+
+    def claim_due_job(
+        self,
+        now: str | None = None,
+        *,
+        worker_id: str = "local",
+        lease_seconds: float = 300.0,
+    ) -> tuple[JobRecord, int] | None:
+        now = now or utcnow_iso()
+        lease_expires = iso_after(now, lease_seconds)
+        with self._write_lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            # Recover expired leases in the same transaction as the claim, so a
+            # crashed worker's job becomes available instead of staying running.
+            conn.execute(
+                "UPDATE jobs SET status='pending', lease_expires_at=NULL, worker_id=NULL,"
+                " last_error='Lease expired; job recovered for retry.', updated_at=?"
+                " WHERE status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?",
+                (now, now),
+            )
             row = conn.execute(
                 "SELECT * FROM jobs WHERE status='pending' AND next_run_at<=?"
                 " ORDER BY created_at ASC LIMIT 1",
@@ -650,8 +1046,9 @@ class Database:
                 return None
             attempt_number = int(row["attempts"]) + 1
             conn.execute(
-                "UPDATE jobs SET status='running', attempts=?, updated_at=? WHERE job_id=?",
-                (attempt_number, now, row["job_id"]),
+                "UPDATE jobs SET status='running', attempts=?, worker_id=?,"
+                " lease_expires_at=?, updated_at=? WHERE job_id=?",
+                (attempt_number, worker_id, lease_expires, now, row["job_id"]),
             )
             conn.execute(
                 "INSERT INTO job_attempts (job_id, attempt_number, status, started_at)"
@@ -663,21 +1060,32 @@ class Database:
         assert job is not None
         return job, attempt_number
 
+    def heartbeat_job(self, job_id: str, attempt_number: int, lease_seconds: float = 300.0) -> bool:
+        with self._write_lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE jobs SET lease_expires_at=? WHERE job_id=? AND attempts=?"
+                " AND status='running'",
+                (iso_after(utcnow_iso(), lease_seconds), job_id, attempt_number),
+            )
+            return cur.rowcount == 1
+
     def complete_job(
         self, job_id: str, attempt_number: int, result: dict[str, Any]
     ) -> JobRecord:
         now = utcnow_iso()
         with self._write_lock, self._connect() as conn:
-            conn.execute(
-                "UPDATE jobs SET status='succeeded', result=?, last_error=NULL, updated_at=?"
-                " WHERE job_id=?",
-                (json.dumps(result, default=str), now, job_id),
+            cur = conn.execute(
+                "UPDATE jobs SET status='succeeded', result=?, last_error=NULL,"
+                " lease_expires_at=NULL, worker_id=NULL, updated_at=?"
+                " WHERE job_id=? AND attempts=? AND status='running'",
+                (json.dumps(result, default=str), now, job_id, attempt_number),
             )
-            conn.execute(
-                "UPDATE job_attempts SET status='succeeded', finished_at=?"
-                " WHERE job_id=? AND attempt_number=?",
-                (now, job_id, attempt_number),
-            )
+            if cur.rowcount:
+                conn.execute(
+                    "UPDATE job_attempts SET status='succeeded', finished_at=?"
+                    " WHERE job_id=? AND attempt_number=?",
+                    (now, job_id, attempt_number),
+                )
         job = self.get_job(job_id)
         assert job is not None
         return job
@@ -694,12 +1102,15 @@ class Database:
             row = conn.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
             if row is None:
                 raise KeyError(job_id)
+            # A stale worker must not overwrite a newer attempt.
+            if int(row["attempts"]) != int(attempt_number) or row["status"] != "running":
+                return self._job_with_history(row)
             terminal = int(row["attempts"]) >= int(row["max_attempts"])
             new_status = "dead_letter" if terminal else "pending"
             next_run = now if terminal else iso_after(now, retry_delay_seconds)
             conn.execute(
-                "UPDATE jobs SET status=?, next_run_at=?, last_error=?, updated_at=?"
-                " WHERE job_id=?",
+                "UPDATE jobs SET status=?, next_run_at=?, last_error=?, updated_at=?,"
+                " lease_expires_at=NULL, worker_id=NULL WHERE job_id=?",
                 (new_status, next_run, error[:1000], now, job_id),
             )
             conn.execute(
@@ -720,12 +1131,14 @@ class Database:
             if reset_attempts:
                 conn.execute(
                     "UPDATE jobs SET status='pending', attempts=0, next_run_at=?,"
-                    " last_error=NULL, updated_at=? WHERE job_id=?",
+                    " last_error=NULL, lease_expires_at=NULL, worker_id=NULL, updated_at=?"
+                    " WHERE job_id=?",
                     (now, now, job_id),
                 )
             else:
                 conn.execute(
-                    "UPDATE jobs SET status='pending', next_run_at=?, updated_at=? WHERE job_id=?",
+                    "UPDATE jobs SET status='pending', next_run_at=?, lease_expires_at=NULL,"
+                    " worker_id=NULL, updated_at=? WHERE job_id=?",
                     (now, now, job_id),
                 )
         job = self.get_job(job_id)
@@ -736,6 +1149,16 @@ class Database:
         with self._connect() as conn:
             rows = conn.execute("SELECT status, COUNT(*) AS n FROM jobs GROUP BY status").fetchall()
         return {row["status"]: int(row["n"]) for row in rows}
+
+    def stale_job_count(self, now: str | None = None) -> int:
+        now = now or utcnow_iso()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM jobs WHERE status='running'"
+                " AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?",
+                (now,),
+            ).fetchone()
+        return int(row["n"])
 
     def _job_with_history(self, row: sqlite3.Row) -> JobRecord:
         with self._connect() as conn:
@@ -757,6 +1180,35 @@ class Database:
         ]
         return job
 
+    # ------------------------------------------------------------ data rights
+    def purge_user_data(self, user_id: str) -> dict[str, int]:
+        """Delete a user's business rows (GDPR-style erasure helper)."""
+        with self._write_lock, self._connect() as conn:
+            task_ids = [
+                row["task_id"]
+                for row in conn.execute("SELECT task_id FROM tasks WHERE user_id=?", (user_id,)).fetchall()
+            ]
+            counts: dict[str, int] = {}
+            if task_ids:
+                placeholders = ", ".join("?" for _ in task_ids)
+                for name, statement in (
+                    ("events", f"DELETE FROM task_events WHERE task_id IN ({placeholders})"),
+                    ("approvals", f"DELETE FROM approvals WHERE task_id IN ({placeholders})"),
+                    ("refunds", f"DELETE FROM refunds WHERE task_id IN ({placeholders})"),
+                    ("case_notes", f"DELETE FROM case_notes WHERE task_id IN ({placeholders})"),
+                ):
+                    counts[name] = conn.execute(statement, task_ids).rowcount
+            counts["tasks"] = conn.execute("DELETE FROM tasks WHERE user_id=?", (user_id,)).rowcount
+            counts["memory"] = conn.execute(
+                "DELETE FROM memory_facts WHERE user_id=?", (user_id,)
+            ).rowcount
+            counts["memory_history"] = conn.execute(
+                "DELETE FROM memory_fact_history WHERE user_id=?", (user_id,)
+            ).rowcount
+            counts["case_notes"] = counts.get("case_notes", 0) + conn.execute(
+                "DELETE FROM case_notes WHERE user_id=?", (user_id,)
+            ).rowcount
+        return counts
 
     # --------------------------------------------------------------- test util
     def clear_business_tables(self) -> None:
@@ -771,8 +1223,10 @@ class Database:
                 "refunds",
                 "approvals",
                 "memory_facts",
+                "memory_fact_history",
                 "case_notes",
                 "task_events",
+                "idempotency_keys",
                 "tasks",
             ):
                 conn.execute(f"DELETE FROM {table}")
@@ -780,6 +1234,7 @@ class Database:
 
 # --------------------------------------------------------------------- mappers
 def _task_from_row(row: sqlite3.Row) -> TaskRecord:
+    keys = set(row.keys())
     return TaskRecord(
         task_id=row["task_id"],
         thread_id=row["thread_id"],
@@ -787,6 +1242,7 @@ def _task_from_row(row: sqlite3.Row) -> TaskRecord:
         user_id=row["user_id"],
         case_id=row["case_id"],
         request=row["request"],
+        request_preview=row["request_preview"] if "request_preview" in keys else "",
         status=TaskStatus(row["status"]),
         route=row["route"],
         worker=row["worker"],
@@ -802,6 +1258,7 @@ def _task_from_row(row: sqlite3.Row) -> TaskRecord:
 
 
 def _memory_from_row(row: sqlite3.Row) -> MemoryFact:
+    keys = set(row.keys())
     return MemoryFact(
         fact_id=row["fact_id"],
         user_id=row["user_id"],
@@ -809,13 +1266,16 @@ def _memory_from_row(row: sqlite3.Row) -> MemoryFact:
         key=row["key"],
         value=row["value"],
         category=row["category"],
+        confidence=float(row["confidence"]) if "confidence" in keys else 1.0,
         source_task_id=row["source_task_id"],
+        expires_at=row["expires_at"] if "expires_at" in keys else None,
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
 
 
 def _approval_from_row(row: sqlite3.Row) -> ApprovalRecord:
+    keys = set(row.keys())
     return ApprovalRecord(
         approval_id=row["approval_id"],
         task_id=row["task_id"],
@@ -829,6 +1289,7 @@ def _approval_from_row(row: sqlite3.Row) -> ApprovalRecord:
         context=_json_load(row["context"]),
         status=ApprovalStatus(row["status"]),
         requested_at=row["requested_at"],
+        expires_at=row["expires_at"] if "expires_at" in keys else None,
         decided_at=row["decided_at"],
         decided_by=row["decided_by"],
         decision_note=row["decision_note"],
@@ -836,6 +1297,7 @@ def _approval_from_row(row: sqlite3.Row) -> ApprovalRecord:
 
 
 def _job_from_row(row: sqlite3.Row) -> JobRecord:
+    keys = set(row.keys())
     return JobRecord(
         job_id=row["job_id"],
         idempotency_key=row["idempotency_key"],
@@ -845,6 +1307,8 @@ def _job_from_row(row: sqlite3.Row) -> JobRecord:
         attempts=int(row["attempts"]),
         max_attempts=int(row["max_attempts"]),
         next_run_at=row["next_run_at"],
+        lease_expires_at=row["lease_expires_at"] if "lease_expires_at" in keys else None,
+        worker_id=row["worker_id"] if "worker_id" in keys else None,
         last_error=row["last_error"],
         result=_json_load(row["result"]) if row["result"] else None,
         created_at=row["created_at"],

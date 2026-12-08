@@ -9,6 +9,10 @@ __pycache__/
 .env.*.local
 var/
 reports/
+# Keep the small, reproducible rule-based baseline report in the repository.
+!backend/reports/
+!backend/reports/evaluation_rulebased_*.md
+!backend/reports/evaluation_rulebased_*.json
 *.sqlite
 *.sqlite3
 *.db

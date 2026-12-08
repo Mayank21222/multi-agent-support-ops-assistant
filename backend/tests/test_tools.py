@@ -116,6 +116,44 @@ def test_execute_refund_is_idempotent(runtime):
     assert len(runtime.db.list_refunds("cust_001")) == 1
 
 
+def test_daily_refund_limit_is_enforced(runtime):
+    runtime.settings.refund_daily_limit_inr = 50
+    first = runtime.toolbox.prepare_refund(
+        task_id="t1",
+        customer_id="cust_001",
+        invoice_id="INV-1002",
+        amount_inr=40,
+        reason="overcharged",
+    )
+    runtime.toolbox.execute_refund(
+        first, task_id="t1", approval_id=None, policy_auto=True
+    )
+
+    with pytest.raises(ToolError) as excinfo:
+        runtime.toolbox.prepare_refund(
+            task_id="t2",
+            customer_id="cust_001",
+            invoice_id="INV-1002",
+            amount_inr=40,
+            reason="again",
+        )
+    assert excinfo.value.code == "daily_limit_exceeded"
+
+
+def test_refund_window_is_enforced(runtime):
+    runtime.settings.refund_window_days = 1
+    runtime.toolbox.customers["cust_001"]["invoices"][0]["issued_on"] = "2000-01-01"
+    with pytest.raises(ToolError) as excinfo:
+        runtime.toolbox.prepare_refund(
+            task_id="t1",
+            customer_id="cust_001",
+            invoice_id="INV-1001",
+            amount_inr=40,
+            reason="old charge",
+        )
+    assert excinfo.value.code == "refund_window_expired"
+
+
 def test_troubleshooting_returns_kb_steps(runtime):
     result = runtime.toolbox.troubleshoot("app crashes on sync screen", "mobile app")
     assert result["steps"]

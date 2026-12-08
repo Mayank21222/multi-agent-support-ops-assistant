@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 from .config import PROJECT_ROOT, Settings
-from .db import Database
+from .db import Database, RefundLimitError
 from .schemas import ApprovalStatus, RefundProposal
-from .utils import stable_id
+from .utils import iso_after, stable_id, utcnow, utcnow_iso
 
 
 class ToolError(Exception):
@@ -60,6 +61,31 @@ class Toolbox:
     def _guard(self, name: str) -> None:
         if name in self.fail_tools:
             raise ToolError("tool_unavailable", f"The {name} tool is temporarily unavailable.")
+
+    def _check_invoice_policy(self, invoice: dict[str, Any]) -> None:
+        """Trusted policy checks shared by prepare and execute."""
+        status = str(invoice.get("status", "")).lower()
+        if status not in self.settings.refundable_statuses:
+            raise ToolError(
+                "invoice_not_refundable",
+                f"Invoice {invoice['invoice_id']} has status {status or 'unknown'}; "
+                "only paid invoices can be refunded.",
+            )
+        window = int(self.settings.refund_window_days)
+        if window > 0:
+            try:
+                issued = date.fromisoformat(str(invoice["issued_on"]))
+            except (KeyError, ValueError):
+                issued = None
+            if issued is not None and issued < utcnow().date() - timedelta(days=window):
+                raise ToolError(
+                    "refund_window_expired",
+                    f"Invoice {invoice['invoice_id']} is older than the "
+                    f"{window}-day refund window.",
+                )
+
+    def _daily_since(self) -> str:
+        return iso_after(utcnow_iso(), -86400)
 
     # ------------------------------------------------------------- read tools
     def lookup_customer(self, customer_id: str) -> dict[str, Any]:
@@ -168,6 +194,7 @@ class Toolbox:
                 "invoice_not_found",
                 f"Invoice {invoice_id!r} does not belong to customer {customer_id!r}.",
             )
+        self._check_invoice_policy(invoice)
         if isinstance(amount_inr, bool) or not isinstance(amount_inr, (int, float)):
             raise ToolError("invalid_amount", "Refund amount must be a number.")
         amount = round(float(amount_inr), 2)
@@ -186,6 +213,16 @@ class Toolbox:
                 f"Refund amount ₹{amount:.2f} exceeds the refundable amount ₹{refundable:.2f} "
                 f"for invoice {invoice_id}.",
                 {"refundable_inr": refundable, "requested_inr": amount},
+            )
+        daily_limit = float(self.settings.refund_daily_limit_inr)
+        already_today = self.db.refunded_total_for_user_since(
+            customer_id, self._daily_since()
+        )
+        if daily_limit > 0 and already_today + amount > daily_limit + 1e-9:
+            raise ToolError(
+                "daily_limit_exceeded",
+                f"Refund of ₹{amount:.2f} would exceed the ₹{daily_limit:.2f} daily limit "
+                f"(already refunded ₹{already_today:.2f} in the last 24 hours).",
             )
 
         requires_approval = amount > self.settings.refund_auto_approval_limit_inr
@@ -222,16 +259,11 @@ class Toolbox:
         )
         if invoice is None:
             raise ToolError("invoice_not_found", "Invoice no longer exists.")
+        self._check_invoice_policy(invoice)
         if proposal.amount_inr <= 0:
             raise ToolError("invalid_amount", "Refund amount must be positive.")
         if proposal.amount_inr > invoice["amount_inr"] + 1e-9:
             raise ToolError("amount_exceeds_invoice", "Refund exceeds the invoice amount.")
-        refundable = round(invoice["amount_inr"] - self.db.refunded_total(proposal.invoice_id), 2)
-        if proposal.amount_inr > refundable + 1e-9:
-            raise ToolError(
-                "amount_exceeds_refundable",
-                f"Only ₹{refundable:.2f} remains refundable for {proposal.invoice_id}.",
-            )
 
         if proposal.requires_approval:
             if not approval_id:
@@ -248,8 +280,17 @@ class Toolbox:
                 raise ToolError("approval_task_mismatch", "Approval belongs to another task.")
             if approval.action_type != "refund":
                 raise ToolError("approval_action_mismatch", "Approval is for a different action.")
+            if approval.user_id != proposal.customer_id:
+                raise ToolError("approval_user_mismatch", "Approval belongs to another customer.")
+            if approval.expires_at and approval.expires_at <= utcnow_iso():
+                raise ToolError("approval_expired", "Human approval has expired.")
             if approval.amount_inr is None or abs(approval.amount_inr - proposal.amount_inr) > 0.01:
                 raise ToolError("approval_amount_mismatch", "Approval amount does not match.")
+            proposed_invoice = (approval.context or {}).get("proposal", {}).get("invoice_id")
+            if proposed_invoice and proposed_invoice != proposal.invoice_id:
+                raise ToolError(
+                    "approval_invoice_mismatch", "Approval is for a different invoice."
+                )
         else:
             # policy_auto is set by trusted code after it re-checks the limit; a
             # model or user can never set it through state or tool arguments.
@@ -264,15 +305,25 @@ class Toolbox:
         if existing:
             return {**existing, "confirmed": True, "confirmation_id": refund_id, "duplicate": True}
 
-        row = self.db.create_refund(
-            refund_id=refund_id,
-            task_id=task_id,
-            user_id=proposal.customer_id,
-            customer_id=proposal.customer_id,
-            invoice_id=proposal.invoice_id,
-            amount_inr=proposal.amount_inr,
-            reason=proposal.reason,
-        )
+        try:
+            row = self.db.create_refund_atomic(
+                refund_id=refund_id,
+                task_id=task_id,
+                user_id=proposal.customer_id,
+                customer_id=proposal.customer_id,
+                invoice_id=proposal.invoice_id,
+                amount_inr=proposal.amount_inr,
+                reason=proposal.reason,
+                invoice_amount_inr=float(invoice["amount_inr"]),
+                daily_limit_inr=(
+                    float(self.settings.refund_daily_limit_inr)
+                    if self.settings.refund_daily_limit_inr > 0
+                    else None
+                ),
+                daily_since_iso=self._daily_since(),
+            )
+        except RefundLimitError as exc:
+            raise ToolError(exc.code, exc.message) from exc
         return {**row, "confirmed": True, "confirmation_id": refund_id, "duplicate": False}
 
     # ---------------------------------------------------------------- actions

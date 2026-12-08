@@ -16,10 +16,15 @@ export interface Health {
   provider_healthy: boolean;
   database: boolean;
   checkpointer: string;
+  checkpointer_healthy?: boolean;
   queue_backend: string;
   queue_pending: number;
+  queue_running?: number;
+  queue_stale?: number;
+  memory_facts?: number;
   serverless: boolean;
   eval_providers: string[];
+  auth_mode?: "demo" | "api_key";
   version: string;
 }
 
@@ -36,6 +41,7 @@ export interface Approval {
   context: Record<string, unknown>;
   status: "pending" | "approved" | "rejected";
   requested_at: string;
+  expires_at?: string | null;
   decided_at: string | null;
   decided_by: string | null;
   decision_note: string | null;
@@ -48,6 +54,7 @@ export interface TaskRecord {
   user_id: string;
   case_id: string;
   request: string;
+  request_preview?: string;
   status: TaskStatus;
   route: string | null;
   worker: string | null;

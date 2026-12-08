@@ -80,8 +80,17 @@ function Console() {
   // Changing this remounts the panels, which is how "New session" drops every
   // piece of tab-local state (lists, forms, open task detail).
   const [sessionKey, setSessionKey] = useState(0);
+  // Opening a task from Activity scrolls the conversation to it. The nonce
+  // makes a second click on the same task scroll again.
+  const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
+  const [focusNonce, setFocusNonce] = useState(0);
+  // Clearing is destructive, so it always asks first.
+  const [confirmNewSession, setConfirmNewSession] = useState(false);
   const threadRef = useRef<TaskView[]>(RESTORED?.thread ?? []);
   const announcedRestore = useRef(false);
+  // Overlapping polls are possible (5s live poll + manual Refresh); only the
+  // newest response may write state, so an older one cannot undo a newer sync.
+  const refreshSeq = useRef(0);
   const toast = useToast();
 
   /** Insert or replace one task in the transcript. `null` clears it. */
@@ -101,10 +110,20 @@ function Console() {
     setThread(updated);
   }, []);
 
-  /** Open one historical task on its own (used by Activity). */
+  /**
+   * Bring one task from Activity into the conversation. It is merged, never
+   * substituted: opening an old row must not throw away the exchanges already
+   * saved in this browser.
+   */
   const focusTask = useCallback((next: TaskView) => {
-    threadRef.current = [next];
-    setThread([next]);
+    const existing = threadRef.current;
+    const updated = existing.some((item) => item.task_id === next.task_id)
+      ? existing.map((item) => (item.task_id === next.task_id ? next : item))
+      : [...existing, next];
+    threadRef.current = updated;
+    setThread(updated);
+    setFocusTaskId(next.task_id);
+    setFocusNonce((current) => current + 1);
   }, []);
 
   const [theme, setTheme] = useState<"light" | "dark">(() => {
@@ -153,44 +172,66 @@ function Console() {
     }
   }, [toast]);
 
-  const refresh = useCallback(async (silent = false) => {
-    if (!silent) setChecking(true);
-    const current = threadRef.current;
-    const taskPromises = current.map((item) => api<TaskView>(`/tasks/${item.task_id}`));
-    const [healthResult, approvalsResult] = await Promise.allSettled([
-      api<Health>("/health"),
-      api<unknown[]>("/approvals/pending"),
-    ]);
-    const taskResults = await Promise.allSettled(taskPromises);
+  const refresh = useCallback(
+    async (silent = false) => {
+      const seq = ++refreshSeq.current;
+      if (!silent) setChecking(true);
+      const current = threadRef.current;
+      const taskPromises = current.map((item) => api<TaskView>(`/tasks/${item.task_id}`));
+      const [healthResult, approvalsResult] = await Promise.allSettled([
+        api<Health>("/health"),
+        api<unknown[]>("/approvals/pending"),
+      ]);
+      const taskResults = await Promise.allSettled(taskPromises);
 
-    if (healthResult.status === "fulfilled") {
-      setHealth(healthResult.value);
-      setHealthError(null);
-    } else {
-      setHealth(null);
-      setHealthError((healthResult.reason as Error).message);
-    }
-    setApprovalCount(approvalsResult.status === "fulfilled" ? approvalsResult.value.length : null);
+      // A newer sync (live poll or another click) already owns the UI.
+      if (seq !== refreshSeq.current) {
+        if (!silent) setChecking(false);
+        return;
+      }
 
-    const fresh = new Map<string, TaskView>();
-    taskResults.forEach((result) => {
-      if (result.status === "fulfilled") fresh.set(result.value.task_id, result.value);
-    });
-    if (fresh.size > 0) {
-      const merged = threadRef.current.map((item) => {
-        const server = fresh.get(item.task_id);
-        if (!server) return item;
-        // A partial or cold read must not walk a finished answer backwards.
-        if (item.status === "completed" && server.status === "running") return item;
-        return server;
+      if (healthResult.status === "fulfilled") {
+        setHealth(healthResult.value);
+        setHealthError(null);
+      } else {
+        setHealth(null);
+        setHealthError((healthResult.reason as Error).message);
+        if (!silent) {
+          toast.push(
+            "Refresh could not reach the API. The conversation saved in this browser is untouched.",
+            "error",
+          );
+        }
+      }
+      setApprovalCount(approvalsResult.status === "fulfilled" ? approvalsResult.value.length : null);
+
+      const fresh = new Map<string, TaskView>();
+      taskResults.forEach((result) => {
+        if (result.status === "fulfilled") fresh.set(result.value.task_id, result.value);
       });
-      threadRef.current = merged;
-      setThread(merged);
-    }
+      if (fresh.size > 0) {
+        const merged = threadRef.current.map((item) => {
+          const server = fresh.get(item.task_id);
+          if (!server) return item;
+          // A partial or cold read must not walk a finished answer backwards.
+          if (item.status === "completed" && server.status === "running") return item;
+          // Nor may an older snapshot replace a newer local copy.
+          const localAt = new Date(item.updated_at).getTime();
+          const serverAt = new Date(server.updated_at).getTime();
+          if (!Number.isNaN(localAt) && !Number.isNaN(serverAt) && serverAt < localAt) {
+            return item;
+          }
+          return server;
+        });
+        threadRef.current = merged;
+        setThread(merged);
+      }
 
-    if (!silent) setChecking(false);
-    setCheckedAt(new Date());
-  }, []);
+      if (!silent) setChecking(false);
+      setCheckedAt(new Date());
+    },
+    [toast],
+  );
 
   /** Sync every tab with the server, including the open transcript. */
   const onRefresh = useCallback(() => {
@@ -198,12 +239,17 @@ function Console() {
     void refresh();
   }, [refresh]);
 
+  /** Ask before discarding the saved conversation. */
+  const requestNewSession = useCallback(() => setConfirmNewSession(true), []);
+
   /** A clean console: no conversation, no cached lists, default context. */
   const startNewSession = useCallback(() => {
     clearSession();
     applyTask(null);
     setUserId("cust_001");
     setCaseId("");
+    setFocusTaskId(null);
+    setConfirmNewSession(false);
     setSessionKey((current) => current + 1);
     setActivated(new Set<Tab>(["request"]));
     setTab("request");
@@ -217,8 +263,19 @@ function Console() {
 
   useEffect(() => {
     void refresh();
-    const timer = window.setInterval(() => void refresh(true), 30000);
-    return () => window.clearInterval(timer);
+    // Background sync only while the page is visible; returning to the tab
+    // syncs immediately, so time away never leaves stale data on screen.
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refresh(true);
+    }, 30000);
+    const onVisible = () => {
+      if (!document.hidden) void refresh(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [refresh]);
 
   // While something is still running or waiting on a person, pull the latest
@@ -229,7 +286,9 @@ function Console() {
 
   useEffect(() => {
     if (!hasLiveTask) return;
-    const timer = window.setInterval(() => void refresh(true), 5000);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refresh(true);
+    }, 5000);
     return () => window.clearInterval(timer);
   }, [hasLiveTask, refresh]);
 
@@ -273,14 +332,17 @@ function Console() {
             thread={thread}
             userId={userId}
             caseId={caseId}
+            focusTaskId={focusTaskId}
+            focusNonce={focusNonce}
             onTask={(next) => {
               applyTask(next);
               // A new or updated task can create/decide an approval, so sync
               // the badge and any open tab immediately.
+              setConfirmNewSession(false);
               setRefreshSignal((current) => current + 1);
               void refresh();
             }}
-            onNewSession={startNewSession}
+            onNewSession={requestNewSession}
             onUserChange={setUserId}
             onCaseChange={setCaseId}
           />
@@ -358,8 +420,8 @@ function Console() {
               </button>
               <button
                 className="btn btn-ghost"
-                onClick={startNewSession}
-                title="Start a new session: clears the saved conversation, context and tab state"
+                onClick={requestNewSession}
+                title="Start a new session: asks first, then clears the saved conversation and context"
               >
                 <IconPlus size={15} />
                 <span>New session</span>
@@ -368,12 +430,51 @@ function Console() {
             </div>
           </header>
 
+          {confirmNewSession && (
+            <div className="banner banner-warn confirm-clear" role="alert">
+              <IconAlert size={16} />
+              <span>
+                <strong>Start a new session?</strong> This clears the conversation and context saved
+                in this browser. Tasks and approvals already on the server stay on the server.
+              </span>
+              <div className="inline-form">
+                <button className="btn btn-reject" onClick={startNewSession}>
+                  Clear and start
+                </button>
+                <button className="btn" onClick={() => setConfirmNewSession(false)}>
+                  Keep conversation
+                </button>
+              </div>
+            </div>
+          )}
+
           {health?.status === "degraded" && (
             <div className="banner banner-warn" role="alert">
               <IconAlert size={16} />
               <span>
-                The API is running but one dependency is degraded. Check the provider and database
-                status before trusting results.
+                The API is running but one dependency is degraded. Check the provider, database and
+                checkpointer status before trusting results.
+              </span>
+            </div>
+          )}
+
+          {health?.serverless && (
+            <div className="banner banner-warn" role="alert">
+              <IconAlert size={16} />
+              <span>
+                <strong>Serverless demo.</strong> Tasks, approvals and memory live in this function
+                instance and reset on a cold start. Run the app with Docker or a persistent database
+                for durable use.
+              </span>
+            </div>
+          )}
+
+          {health?.auth_mode === "demo" && (
+            <div className="banner banner-warn" role="alert">
+              <IconAlert size={16} />
+              <span>
+                <strong>No API key configured.</strong> Identity headers only scope data; they do not
+                authenticate anyone. Do not enter real customer data.
               </span>
             </div>
           )}

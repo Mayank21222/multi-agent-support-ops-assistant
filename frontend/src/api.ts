@@ -84,5 +84,15 @@ export async function api<T>(
     return undefined as T;
   }
   const text = await response.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  if (!text) return undefined as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    // A proxy or platform error page can return 200 with HTML. Fail with a
+    // readable message instead of an unhandled SyntaxError in the React tree.
+    throw new ApiError(
+      response.status,
+      `${response.status}: The API returned a non-JSON response.`,
+    );
+  }
 }

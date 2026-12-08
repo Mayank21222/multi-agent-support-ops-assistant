@@ -4,16 +4,20 @@ SQLite is authoritative. ChromaDB is an optional semantic index used only when
 explicitly enabled. Scopes:
   * scope="" (Python ``None``) = user-level facts, visible across cases.
   * scope=<case_id>            = case facts, visible only for that case.
+
+Semantic search is an accelerator, never a dependency: a Chroma/Ollama error
+must not fail a task or lose a fact that SQLite already accepted.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .config import Settings
 from .db import Database
-from .schemas import FactCandidate, MemoryFact
 from .observability import get_logger
+from .schemas import FactCandidate, MemoryFact
+from .utils import iso_after_days, utcnow_iso
 
 if TYPE_CHECKING:  # pragma: no cover
     from .semantic import ChromaSemanticMemory
@@ -35,6 +39,28 @@ class MemoryService:
                 ollama_base_url=settings.ollama_base_url,
             )
 
+    def _expiry(self) -> str | None:
+        if self.settings.memory_ttl_days <= 0:
+            return None
+        return iso_after_days(utcnow_iso(), self.settings.memory_ttl_days)
+
+    def _semantic_upsert(self, fact: MemoryFact) -> None:
+        if not self.semantic:
+            return
+        try:
+            self.semantic.upsert(
+                fact_id=fact.fact_id,
+                user_id=fact.user_id,
+                case_id=fact.case_id,
+                key=fact.key,
+                value=fact.value,
+            )
+        except Exception as exc:  # noqa: BLE001 - optional index must not break writes
+            logger.warning(
+                "Semantic memory upsert failed: %s", exc,
+                extra={"event": "semantic_memory_error"},
+            )
+
     def remember(
         self,
         user_id: str,
@@ -43,6 +69,7 @@ class MemoryService:
         *,
         case_id: str | None = None,
         category: str = "general",
+        confidence: float = 1.0,
         source_task_id: str | None = None,
     ) -> MemoryFact:
         fact = self.db.remember(
@@ -51,16 +78,12 @@ class MemoryService:
             value,
             case_id=case_id,
             category=category,
+            confidence=confidence,
             source_task_id=source_task_id,
+            expires_at=self._expiry(),
+            max_facts=self.settings.memory_max_facts_per_user,
         )
-        if self.semantic:
-            self.semantic.upsert(
-                fact_id=fact.fact_id,
-                user_id=user_id,
-                case_id=case_id,
-                key=key,
-                value=value,
-            )
+        self._semantic_upsert(fact)
         return fact
 
     def remember_candidate(
@@ -78,6 +101,7 @@ class MemoryService:
             candidate.value,
             case_id=scope_case,
             category=candidate.category,
+            confidence=candidate.confidence,
             source_task_id=source_task_id,
         )
 
@@ -102,7 +126,7 @@ class MemoryService:
         if query and self.semantic:
             try:
                 semantic_ids = self.semantic.search(
-                    user_id=user_id, query=query, case_id=case_id, limit=5
+                    user_id=user_id, query=query, case_id=case_id, limit=8
                 )
             except Exception as exc:  # noqa: BLE001
                 # Semantic search is an optional accelerator; the keyword result
@@ -114,12 +138,14 @@ class MemoryService:
                 semantic_ids = []
             if semantic_ids:
                 seen = {fact.fact_id for fact in facts}
+                # Query only the ids we actually matched, rather than a capped
+                # 200-row user scan that can silently miss older facts.
                 extras = [
                     fact
-                    for fact in self.db.recall(user_id, all_scopes=True, limit=200)
-                    if fact.fact_id in semantic_ids and fact.fact_id not in seen
+                    for fact in self.db.get_facts_by_ids(user_id, semantic_ids)
+                    if fact.fact_id not in seen
                 ]
-                facts = extras + facts
+                facts = (extras + facts)[: max(limit, len(extras) + len(facts))]
         return facts
 
     def update_memory(
@@ -130,20 +156,41 @@ class MemoryService:
         *,
         case_id: str | None = None,
         category: str | None = None,
+        confidence: float | None = None,
     ) -> MemoryFact | None:
-        fact = self.db.update_memory(user_id, key, value, case_id=case_id, category=category)
-        if fact and self.semantic:
-            self.semantic.upsert(
-                fact_id=fact.fact_id,
-                user_id=user_id,
-                case_id=fact.case_id,
-                key=fact.key,
-                value=fact.value,
-            )
+        fact = self.db.update_memory(
+            user_id,
+            key,
+            value,
+            case_id=case_id,
+            category=category,
+            confidence=confidence,
+            expires_at=self._expiry(),
+        )
+        if fact:
+            self._semantic_upsert(fact)
         return fact
 
     def clear_or_delete_case_memory(self, user_id: str, case_id: str | None = None) -> int:
         removed = self.db.clear_memory(user_id, case_id)
         if self.semantic:
-            self.semantic.delete_user(user_id, case_id)
+            try:
+                self.semantic.delete_user(user_id, case_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Semantic memory delete failed: %s", exc,
+                    extra={"event": "semantic_memory_error"},
+                )
         return removed
+
+    def history(self, user_id: str, key: str | None = None) -> list[dict[str, Any]]:
+        return self.db.memory_history(user_id, key=key)
+
+    def stats(self, user_id: str) -> dict[str, Any]:
+        return {
+            "user_id": user_id,
+            "facts": self.db.memory_count(user_id),
+            "max_facts": self.settings.memory_max_facts_per_user,
+            "ttl_days": self.settings.memory_ttl_days,
+            "semantic_enabled": self.semantic is not None,
+        }

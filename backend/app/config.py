@@ -52,11 +52,26 @@ class Settings(BaseSettings):
     # --- Policy ------------------------------------------------------------
     # Illustrative application default, not a real business policy.
     refund_auto_approval_limit_inr: float = Field(default=100.0, ge=0)
+    # Extra guardrails that a real refund policy needs. Keep them generous for
+    # the synthetic demo, but enforce them in trusted Python rather than prompts.
+    refund_window_days: int = Field(default=365, ge=0, le=3650)
+    refund_daily_limit_inr: float = Field(default=5000.0, ge=0)
+    refundable_invoice_statuses: str = "paid,partially_refunded"
+    approval_ttl_hours: int = Field(default=72, ge=1, le=720)
 
     # --- Workflow guardrails ----------------------------------------------
     max_workflow_steps: int = Field(default=8, ge=2, le=50)
-    max_clarifications: int = Field(default=1, ge=0, le=5)
+    max_clarifications: int = Field(default=2, ge=0, le=5)
+    max_result_retries: int = Field(default=1, ge=0, le=3)
     max_request_chars: int = Field(default=4000, ge=100, le=20000)
+    # Keep checkpoints and API responses bounded. Full history remains in the
+    # event table; these caps only protect the hot workflow state.
+    max_audit_items: int = Field(default=200, ge=20, le=2000)
+
+    # --- Memory ------------------------------------------------------------
+    # 0 disables expiry. The demo uses no expiry so saved preferences survive.
+    memory_ttl_days: int = Field(default=0, ge=0, le=3650)
+    memory_max_facts_per_user: int = Field(default=500, ge=10, le=100000)
 
     # --- Storage -----------------------------------------------------------
     database_path: str = "var/support_ops.db"
@@ -71,6 +86,13 @@ class Settings(BaseSettings):
     queue_backoff_cap_seconds: float = Field(default=60.0, ge=0)
     queue_poll_interval_seconds: float = Field(default=0.5, gt=0)
     queue_start_worker: bool = True
+    # A claimed job holds a lease. If the process dies, another worker can
+    # reclaim it after the lease expires instead of leaving it "running" forever.
+    queue_lease_seconds: float = Field(default=300.0, ge=10)
+    queue_handler_timeout_seconds: float = Field(default=240.0, ge=1)
+    queue_shutdown_timeout_seconds: float = Field(default=10.0, ge=1)
+    # Restrict the API to the handlers the deployment actually registers.
+    queue_allowed_job_types: str = "demo_success,demo_flaky,demo_permanent_failure"
 
     # --- Optional semantic memory -----------------------------------------
     enable_chroma: bool = False
@@ -83,15 +105,34 @@ class Settings(BaseSettings):
     # --- Observability -----------------------------------------------------
     log_level: str = "INFO"
     log_json: bool = True
+    metrics_enabled: bool = True
 
     # --- UI / API ----------------------------------------------------------
     api_base_url: str = "http://localhost:8000"
+    # Optional shared keys. Use "key" for an admin key, or "key:role" where
+    # role is admin/reviewer/operator. No key at all keeps the local demo open;
+    # the identity headers then provide scoping, not authentication.
     api_key: str = ""
     api_keys: str = ""
-    # Comma-separated browser origins allowed to call the API. The console is a
-    # static SPA, so it is normally served from a different origin than the API
-    # (Vercel static host, local Vite dev server, or a split deployment).
-    cors_allow_origins: str = "*"
+    # Comma-separated browser origins allowed to call the API. Same-origin
+    # Vercel deployments need no entry; the local Vite dev server is included.
+    cors_allow_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    # Identity headers are trusted for scoping in demo mode and are replaced by
+    # API-key identity whenever keys are configured.
+    default_user_id: str = "cust_001"
+    allow_identity_headers: bool = True
+    rate_limit_per_minute: int = Field(default=180, ge=0)
+    max_request_bytes: int = Field(default=1_000_000, ge=10_000)
+
+    # --- Consistency -------------------------------------------------------
+    # Reconcile orphaned approvals/refunds and stale jobs at startup and on
+    # demand. Safe to run repeatedly; every action is idempotent.
+    reconcile_on_startup: bool = True
+
+    # --- LLM output --------------------------------------------------------
+    llm_seed: int = 0
+    ollama_num_predict: int = Field(default=600, ge=64, le=8192)
+    gemini_max_output_tokens: int = Field(default=1024, ge=64, le=8192)
 
     # ------------------------------------------------------------------
     @field_validator("ollama_base_url", "gemini_base_url")
@@ -123,6 +164,14 @@ class Settings(BaseSettings):
     @property
     def reports_dir(self) -> Path:
         return self.resolve_path(self.reports_path)
+
+    @property
+    def refundable_statuses(self) -> set[str]:
+        return {item.strip().lower() for item in self.refundable_invoice_statuses.split(",") if item.strip()}
+
+    @property
+    def allowed_job_types(self) -> set[str]:
+        return {item.strip() for item in self.queue_allowed_job_types.split(",") if item.strip()}
 
     def ensure_directories(self) -> None:
         for path in (self.database_file, self.checkpoint_file):
