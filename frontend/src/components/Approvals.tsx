@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Approval } from "../types";
 import { useToast } from "../hooks/useToast";
@@ -16,10 +16,12 @@ import {
   timestamp,
 } from "./ui";
 
-export default function Approvals({ onDecided, active = true }: {
+export default function Approvals({ onDecided, active = true, refreshSignal = 0 }: {
   onDecided?: () => void;
   /** Re-fetch when the tab becomes visible; the panel itself stays mounted. */
   active?: boolean;
+  /** Global Refresh counter shared by every tab. */
+  refreshSignal?: number;
 }) {
   const [pending, setPending] = useState<Approval[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -42,9 +44,13 @@ export default function Approvals({ onDecided, active = true }: {
     }
   }, []);
 
+  const seen = useRef<{ active: boolean; signal: number } | null>(null);
   useEffect(() => {
-    if (active) void load();
-  }, [load, active]);
+    const last = seen.current;
+    const signalChanged = last !== null && last.signal !== refreshSignal;
+    seen.current = { active, signal: refreshSignal };
+    if (active || signalChanged) void load();
+  }, [load, active, refreshSignal]);
 
   async function decide(approval: Approval, decision: "approve" | "reject") {
     setBusy(approval.approval_id);
@@ -82,14 +88,7 @@ export default function Approvals({ onDecided, active = true }: {
     <Card
       title="Pending approvals"
       subtitle="High-value refunds pause for a human reviewer and never execute without an explicit decision."
-      actions={
-        <>
-          <span className="muted small">{pending.length} waiting</span>
-          <button className="btn" onClick={() => void load()} disabled={loading}>
-            {loading ? <Spinner /> : "Refresh"}
-          </button>
-        </>
-      }
+      actions={<span className="muted small">{pending.length} waiting</span>}
     >
       <ErrorBanner message={error} />
       {flash && <Notice tone="success">{flash}</Notice>}

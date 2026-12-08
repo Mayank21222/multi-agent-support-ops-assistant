@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Job } from "../types";
 import { useToast } from "../hooks/useToast";
@@ -30,7 +30,11 @@ const STATUS_OPTIONS = STATUSES.map((value) => ({
       : value.charAt(0).toUpperCase() + value.slice(1).replace(/_/g, " "),
 }));
 
-export default function Jobs({ active = true }: { active?: boolean }) {
+export default function Jobs({ active = true, refreshSignal = 0 }: {
+  active?: boolean;
+  /** Global Refresh counter shared by every tab. */
+  refreshSignal?: number;
+}) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [status, setStatus] = useState<(typeof STATUSES)[number]>("all");
   const [error, setError] = useState<string | null>(null);
@@ -50,9 +54,13 @@ export default function Jobs({ active = true }: { active?: boolean }) {
     }
   }, []);
 
+  const seen = useRef<{ active: boolean; signal: number } | null>(null);
   useEffect(() => {
-    if (active) void load();
-  }, [load, active]);
+    const last = seen.current;
+    const signalChanged = last !== null && last.signal !== refreshSignal;
+    seen.current = { active, signal: refreshSignal };
+    if (active || signalChanged) void load();
+  }, [load, active, refreshSignal]);
 
   async function enqueue() {
     setBusy("enqueue");
@@ -113,9 +121,6 @@ export default function Jobs({ active = true }: { active?: boolean }) {
           </button>
           <button className="btn btn-primary" onClick={() => void runDue()} disabled={busy !== null}>
             {busy === "run" ? <Spinner /> : "Run due jobs"}
-          </button>
-          <button className="btn" onClick={() => void load()} disabled={loading}>
-            {loading ? <Spinner /> : "Refresh"}
           </button>
         </>
       }

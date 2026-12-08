@@ -161,6 +161,12 @@ export const IconBook = (props: IconProps) => (
   </Base>
 );
 
+export const IconPlus = (props: IconProps) => (
+  <Base {...props}>
+    <path d="M12 5v14M5 12h14" />
+  </Base>
+);
+
 export const IconTerminal = (props: IconProps) => (
   <Base {...props}>
     <rect x="2.5" y="4" width="19" height="16" rx="2" />

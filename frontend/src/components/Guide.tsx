@@ -176,6 +176,15 @@ export default function Guide() {
 
       <Card title="Tips" subtitle="Small things that make the demo nicer.">
         <ul className="guide-tips">
+          <li>
+            <strong>Refresh</strong> (top right) updates every tab at once — tasks, approvals, jobs,
+            memory, the health card and the open conversation.
+          </li>
+          <li>
+            <strong>New session</strong> (next to Refresh) starts a clean console: it clears the open
+            conversation, the user/case context and cached tab data. It does not delete anything
+            already saved on the server.
+          </li>
           <li>Toggle light/dark mode with the sun/moon button at the top right.</li>
           <li>Every task keeps an execution log — expand it to see each step the agents took.</li>
           <li>Task ids and approval ids have a Copy button next to them.</li>

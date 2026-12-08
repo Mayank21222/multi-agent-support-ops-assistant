@@ -1,10 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Health, TaskView } from "./types";
 import Sidebar from "./components/Sidebar";
 import { Spinner, relativeTime } from "./components/ui";
-import { IconAlert, IconMoon, IconRefresh, IconSun } from "./icons";
-import { ToastProvider } from "./hooks/useToast";
+import { IconAlert, IconMoon, IconPlus, IconRefresh, IconSun } from "./icons";
+import { ToastProvider, useToast } from "./hooks/useToast";
 
 const Guide = lazy(() => import("./components/Guide"));
 const NewRequest = lazy(() => import("./components/NewRequest"));
@@ -73,6 +73,25 @@ function Console() {
   const [caseId, setCaseId] = useState("");
   const [task, setTask] = useState<TaskView | null>(null);
   const [approvalCount, setApprovalCount] = useState<number | null>(null);
+  // One counter that every tab watches, so a single Refresh keeps the whole
+  // console in step instead of each panel refreshing on its own.
+  const [refreshSignal, setRefreshSignal] = useState(0);
+  // Changing this remounts the panels, which is how "New session" drops every
+  // piece of tab-local state (lists, forms, open task detail).
+  const [sessionKey, setSessionKey] = useState(0);
+  const taskRef = useRef<TaskView | null>(null);
+  const toast = useToast();
+
+  // The ref is updated in the same tick as the state so a refresh triggered by
+  // a just-created task never re-reads the previous one.
+  const applyTask = useCallback((next: TaskView | null) => {
+    taskRef.current = next;
+    setTask(next);
+  }, []);
+
+  useEffect(() => {
+    taskRef.current = task;
+  }, [task]);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try {
       const stored = localStorage.getItem("theme");
@@ -103,9 +122,13 @@ function Console() {
 
   const refresh = useCallback(async (silent = false) => {
     if (!silent) setChecking(true);
-    const [healthResult, approvalsResult] = await Promise.allSettled([
+    const current = taskRef.current;
+    const [healthResult, approvalsResult, taskResult] = await Promise.allSettled([
       api<Health>("/health"),
       api<unknown[]>("/approvals/pending"),
+      // Keep the open conversation in step too (for example after an approval
+      // is decided on another tab).
+      current ? api<TaskView>(`/tasks/${current.task_id}`) : Promise.resolve(null),
     ]);
 
     if (healthResult.status === "fulfilled") {
@@ -116,9 +139,38 @@ function Console() {
       setHealthError((healthResult.reason as Error).message);
     }
     setApprovalCount(approvalsResult.status === "fulfilled" ? approvalsResult.value.length : null);
+    if (
+      taskResult.status === "fulfilled" &&
+      taskResult.value &&
+      current &&
+      taskRef.current?.task_id === current.task_id
+    ) {
+      applyTask(taskResult.value);
+    }
     if (!silent) setChecking(false);
     setCheckedAt(new Date());
-  }, []);
+  }, [applyTask]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshSignal((current) => current + 1);
+    void refresh();
+  }, [refresh]);
+
+  /** A clean console: no open conversation, no cached lists, default context. */
+  const startNewSession = useCallback(() => {
+    applyTask(null);
+    setUserId("cust_001");
+    setCaseId("");
+    setSessionKey((current) => current + 1);
+    setActivated(new Set<Tab>(["request"]));
+    setTab("request");
+    if (window.location.hash !== "#/request") {
+      window.history.replaceState(null, "", "#/request");
+    }
+    setRefreshSignal((current) => current + 1);
+    void refresh();
+    toast.push("New session started — previous chat and tab state cleared.", "info");
+  }, [applyTask, refresh, toast]);
 
   useEffect(() => {
     void refresh();
@@ -162,23 +214,45 @@ function Console() {
         return <Guide />;
       case "request":
         return (
-          <NewRequest
-            userId={userId}
-            caseId={caseId}
-            task={task}
-            onTask={setTask}
-            onUserChange={setUserId}
-            onCaseChange={setCaseId}
-          />
+                      <NewRequest
+              userId={userId}
+              caseId={caseId}
+              task={task}
+              onTask={(next) => {
+                applyTask(next);
+                if (next) {
+                  // A new or updated task can create/decide an approval, so sync
+                  // the badge and any open tab immediately.
+                  setRefreshSignal((current) => current + 1);
+                  void refresh();
+                }
+              }}
+              onUserChange={setUserId}
+              onCaseChange={setCaseId}
+            />
         );
       case "approvals":
-        return <Approvals active={active} onDecided={() => void refresh()} />;
+        return (
+          <Approvals
+            active={active}
+            refreshSignal={refreshSignal}
+            onDecided={() => {
+              setRefreshSignal((current) => current + 1);
+              void refresh();
+            }}
+          />
+        );
       case "tasks":
         return (
           <Tasks
             active={active}
+            refreshSignal={refreshSignal}
+            onChanged={() => {
+              setRefreshSignal((current) => current + 1);
+              void refresh();
+            }}
             onOpenTask={(next) => {
-              setTask(next);
+              applyTask(next);
               // The request tab reuses the shared context bar, so carry the
               // task's own user and case across instead of showing another one.
               setUserId(next.user_id);
@@ -188,9 +262,16 @@ function Console() {
           />
         );
       case "memory":
-        return <Memory active={active} userId={userId} onUserChange={setUserId} />;
+        return (
+          <Memory
+            active={active}
+            refreshSignal={refreshSignal}
+            userId={userId}
+            onUserChange={setUserId}
+          />
+        );
       case "jobs":
-        return <Jobs active={active} />;
+        return <Jobs active={active} refreshSignal={refreshSignal} />;
       case "evaluation":
         return (
           <Evaluation
@@ -232,12 +313,20 @@ function Console() {
               </button>
               <button
                 className="btn btn-ghost"
-                onClick={() => void refresh()}
+                onClick={onRefresh}
                 disabled={checking}
-                title="Refresh health and counters"
+                title="Refresh every tab, the health card and the approval count"
               >
                 {checking ? <Spinner /> : <IconRefresh size={15} />}
                 <span>Refresh</span>
+              </button>
+              <button
+                className="btn btn-ghost"
+                onClick={startNewSession}
+                title="Start a new session: clears the open conversation, context and tab state"
+              >
+                <IconPlus size={15} />
+                <span>New session</span>
               </button>
               {checkedAt && <span className="tiny muted">updated {relativeTime(checkedAt.toISOString())}</span>}
             </div>
@@ -258,7 +347,7 @@ function Console() {
             const active = t === tab;
             return (
               <section
-                key={t}
+                key={`${t}-${sessionKey}`}
                 className="panel panel-enter"
                 id={`panel-${t}`}
                 role="tabpanel"
@@ -276,7 +365,7 @@ function Console() {
               Refund threshold and policy values are illustrative. All customers, invoices and
               refunds are synthetic.
             </span>
-            <span>Health refreshes every 30s.</span>
+            <span>Auto-refreshes every 30s · Refresh syncs every tab.</span>
           </footer>
         </div>
       </main>

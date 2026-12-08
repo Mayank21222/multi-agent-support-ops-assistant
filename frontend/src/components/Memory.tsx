@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { MemoryFact } from "../types";
 import { useToast } from "../hooks/useToast";
@@ -12,11 +12,13 @@ import {
   relativeTime,
 } from "./ui";
 
-export default function Memory({ userId, onUserChange, active = true }: {
+export default function Memory({ userId, onUserChange, active = true, refreshSignal = 0 }: {
   userId: string;
   onUserChange: (value: string) => void;
   /** Re-fetch when the tab becomes visible; the panel itself stays mounted. */
   active?: boolean;
+  /** Global Refresh counter shared by every tab. */
+  refreshSignal?: number;
 }) {
   const [allScopes, setAllScopes] = useState(true);
   const [facts, setFacts] = useState<MemoryFact[]>([]);
@@ -52,11 +54,15 @@ export default function Memory({ userId, onUserChange, active = true }: {
     }
   }, [userId, allScopes]);
 
+  const seen = useRef<{ active: boolean; signal: number } | null>(null);
   useEffect(() => {
-    if (!active) return;
+    const last = seen.current;
+    const signalChanged = last !== null && last.signal !== refreshSignal;
+    seen.current = { active, signal: refreshSignal };
+    if (!active && !signalChanged) return;
     const timer = window.setTimeout(() => void load(), 250);
     return () => window.clearTimeout(timer);
-  }, [load, active]);
+  }, [load, active, refreshSignal]);
 
   async function save() {
     setBusy("save");
@@ -102,11 +108,6 @@ export default function Memory({ userId, onUserChange, active = true }: {
     <Card
       title="Persistent memory"
       subtitle="Facts are stored per user and per case, and never leak across cases."
-      actions={
-        <button className="btn" onClick={() => void load()} disabled={loading}>
-          {loading ? <Spinner /> : "Refresh"}
-        </button>
-      }
     >
       <div className="row">
         <Labeled

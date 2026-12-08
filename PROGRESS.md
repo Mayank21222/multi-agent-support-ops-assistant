@@ -357,6 +357,22 @@ of the third option closes the menu and keeps focus on the trigger, and the
   concurrency/failure handling and the API surface.
 - Verified: `npm run build`, `pytest` (78 passed, 2 skipped), `compileall`.
 
+## 2026-12-08 — Milestone 16: one Refresh for the whole console, plus New session
+
+- The header now owns a **single Refresh**. It refreshes health, the approval
+  badge and the open conversation, and bumps a shared counter that every mounted
+  tab watches, so Tasks, Approvals, Jobs and Memory all re-fetch together. The
+  per-tab Refresh buttons were removed.
+- State-changing actions propagate automatically: creating or updating a task on
+  New request, and deciding an approval, both bump the same counter and refresh
+  the sidebar count instead of waiting for the 30-second poll.
+- **New session** (next to Refresh) starts an independent console session: it
+  clears the open conversation, resets the user/case context, remounts the
+  panels so no cached list, form value or task detail survives, returns to
+  `#/request`, and re-reads health. It deliberately leaves server-side data and
+  the saved theme alone (the Guide says so).
+- Verified: `npm run build`, `pytest` (78 passed, 2 skipped).
+
 ## Next
 
 - Add authentication and reviewer roles.

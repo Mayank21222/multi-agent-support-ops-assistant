@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { TaskRecord, TaskView } from "../types";
 import TaskCard from "./TaskCard";
@@ -37,10 +37,14 @@ const STATUS_OPTIONS = STATUSES.map((value) => ({
 
 const LIMIT_OPTIONS = [10, 25, 50, 100].map((value) => ({ value, label: `${value} rows` }));
 
-export default function Tasks({ onOpenTask, active = true }: {
+export default function Tasks({ onOpenTask, onChanged, active = true, refreshSignal = 0 }: {
   onOpenTask?: (task: TaskView) => void;
+  /** Tell the console a decision changed state so it can sync other tabs. */
+  onChanged?: () => void;
   /** Re-fetch when the tab becomes visible; the panel itself stays mounted. */
   active?: boolean;
+  /** Global Refresh counter shared by every tab. */
+  refreshSignal?: number;
 }) {
   const [limit, setLimit] = useState(25);
   const [status, setStatus] = useState<(typeof STATUSES)[number]>("all");
@@ -64,9 +68,13 @@ export default function Tasks({ onOpenTask, active = true }: {
     }
   }, []);
 
+  const seen = useRef<{ active: boolean; signal: number } | null>(null);
   useEffect(() => {
-    if (active) void load(limit);
-  }, [load, limit, active]);
+    const last = seen.current;
+    const signalChanged = last !== null && last.signal !== refreshSignal;
+    seen.current = { active, signal: refreshSignal };
+    if (active || signalChanged) void load(limit);
+  }, [load, limit, active, refreshSignal]);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -102,11 +110,6 @@ export default function Tasks({ onOpenTask, active = true }: {
     <Card
       title="Recent tasks"
       subtitle="Every routing decision, tool call and approval is persisted with the task."
-      actions={
-        <button className="btn" onClick={() => void load(limit)} disabled={loading}>
-          {loading ? <Spinner /> : "Refresh"}
-        </button>
-      }
     >
       <div className="toolbar">
         <input
@@ -172,7 +175,8 @@ export default function Tasks({ onOpenTask, active = true }: {
                       task={detail}
                       onUpdate={(updated) => {
                         setDetail(updated);
-                        void load(limit);
+                        if (onChanged) onChanged();
+                        else void load(limit);
                       }}
                     />
                     {onOpenTask && (
