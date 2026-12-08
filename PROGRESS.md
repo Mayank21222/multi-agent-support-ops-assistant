@@ -528,6 +528,10 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
 - **Docs/config.** README, architecture, deployment, `.env.example` and the known
   issues were updated to match actual behaviour and to keep the remaining
   limitations explicit.
-- Verified: `pytest` (83 passed, 2 skipped), `npm run build` (tsc + Vite), and
-  `compileall`. The Vercel deployment remains an ephemeral-storage demo.
+- Verified: `pytest` (83 passed, 2 skipped), `npm run build` (tsc + Vite),
+  `compileall`, and a live Vercel smoke test (`/health`, a technical request,
+  and a high-value refund paused with `expires_at`). The Vercel deployment
+  remains an ephemeral-storage demo, so idempotency across instances is not
+  claimed; a live second request with the same key can land on another
+  instance.
 

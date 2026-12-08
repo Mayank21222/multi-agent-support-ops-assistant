@@ -97,7 +97,7 @@ curl https://<your-app>.vercel.app/api/health
   embeds an evaluation runner.
 - A request that creates a task and a later request that lists tasks can land on
   different instances. The console is a demo of the workflow, not a durable
-  store.
+  store, and `Idempotency-Key` is only unique inside one instance's SQLite file.
 - Rebuilds and cold starts are a few seconds slower while Python dependencies
   load.
 

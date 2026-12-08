@@ -659,8 +659,9 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
   thread.
 - The Vercel deployment is serverless: SQLite lives in `/tmp` per function
   instance, so a cold start clears tasks, approvals, memory and queue history.
-  Use the Docker or Render deployment with a persistent disk/database for
-  durability.
+  Two requests can also hit different instances, which means `Idempotency-Key`
+  is only unique inside one instance on that host. Use the Docker or Render
+  deployment with a persistent disk/database for durable idempotency.
 - Gemini free-tier quota and model availability can change; `auto` falls back
   loudly when a call fails. Full evaluations should set
   `GEMINI_MIN_INTERVAL_SECONDS=6` to avoid HTTP 429s.
