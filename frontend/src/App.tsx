@@ -88,6 +88,7 @@ function Console() {
   const [confirmNewSession, setConfirmNewSession] = useState(false);
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
   const [keyDraft, setKeyDraft] = useState("");
+  const keyInputRef = useRef<HTMLInputElement>(null);
   const threadRef = useRef<TaskView[]>([]);
   // Overlapping polls are possible (5s live poll + manual Refresh); only the
   // newest response may write state, so an older one cannot undo a newer sync.
@@ -450,7 +451,17 @@ function Console() {
           </header>
 
           {keyDialogOpen && (
-            <div className="banner" role="dialog" aria-label="API key">
+            <div
+              className="banner"
+              role="dialog"
+              aria-modal="true"
+              aria-label="API key for this tab"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setKeyDialogOpen(false);
+                }
+              }}
+            >
               <span>
                 <strong>API key for this tab.</strong> Stored in sessionStorage only; leave blank to
                 use the build-time key (if any).
@@ -458,6 +469,8 @@ function Console() {
               <input
                 type="password"
                 value={keyDraft}
+                ref={keyInputRef}
+                autoFocus
                 onChange={(event) => setKeyDraft(event.target.value)}
                 placeholder="paste API key"
                 style={{ width: "100%", marginTop: "0.5rem" }}

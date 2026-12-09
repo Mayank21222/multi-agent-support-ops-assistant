@@ -112,6 +112,7 @@ class Runtime:
         self.provider = selected
         self.toolbox = toolbox or Toolbox(self.db, self.settings)
         self.checkpointer, self._checkpoint_close = self._build_checkpointer()
+        self.checkpointer_backend = getattr(self, "checkpointer_backend", "sqlite")
         self.deps = GraphDeps(
             db=self.db,
             settings=self.settings,
@@ -183,11 +184,33 @@ class Runtime:
         }
 
     def _build_checkpointer(self):
+        # When a shared ledger is configured, store LangGraph checkpoints in the
+        # same Postgres so paused workflows resume on any instance that can reach
+        # the ledger. Fall back to the local SQLite file otherwise (or if the
+        # Postgres saver cannot be initialised).
+        if self.shared is not None and (self.settings.shared_database_url or "").strip():
+            try:
+                import psycopg
+                from langgraph.checkpoint.postgres import PostgresSaver
+
+                conn = psycopg.connect(
+                    self.settings.shared_database_url,
+                    autocommit=True,
+                    prepare_threshold=0,
+                )
+                saver = PostgresSaver(conn)
+                saver.setup()
+                self.checkpointer_backend = "postgres"
+                return saver, conn.close
+            except Exception:  # noqa: BLE001
+                # Keep the demo running on the local store if Postgres is unhappy.
+                pass
         conn = sqlite3.connect(
             str(self.settings.checkpoint_file), check_same_thread=False
         )
         saver = SqliteSaver(conn)
         saver.setup()
+        self.checkpointer_backend = "sqlite"
         return saver, conn.close
 
     def _start_worker(self) -> None:
@@ -1414,7 +1437,7 @@ class Runtime:
             "provider": self.provider.name,
             "provider_healthy": provider_healthy,
             "database": db_ok,
-            "checkpointer": "sqlite",
+            "checkpointer": self.checkpointer_backend,
             "checkpointer_healthy": checkpointer_ok,
             "queue_backend": self.settings.queue_backend,
             "queue_pending": counts.get("pending", 0),

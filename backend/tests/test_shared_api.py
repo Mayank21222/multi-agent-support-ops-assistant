@@ -116,6 +116,7 @@ def test_health_reports_shared_store(apps):
     health = first.get("/health").json()
     assert health["shared_store"] is True
     assert health["database"] is True
+    assert health["checkpointer"] == "postgres"
 
 
 def test_task_created_on_a_is_readable_on_b(apps):

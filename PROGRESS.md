@@ -787,3 +787,18 @@ without an external account, and finish the manual accessibility follow-up.
   the override and the remaining auth boundary.
 - Verified: `npm run build` (tsc + Vite) still passes and the browser smoke test
   passes with the new **Key** control (17/17 checks).
+
+## 2026-12-09 — Milestone 31: checkpoints follow the shared ledger
+
+- **LangGraph checkpoints are now stored in Postgres when `SHARED_DATABASE_URL`
+  is set.** `_build_checkpointer` prefers `PostgresSaver` (same connection as the
+  shared ledger) and falls back to the local SQLite saver if Postgres is
+  unavailable, so the demo never fails to start. `GET /health` now reports the
+  real backend (`"checkpointer": "postgres"` or `"sqlite"`).
+- Verified cross-instance resume: a checkpoint written by instance A is readable
+  by instance B through the shared Postgres (test added to
+  `test_shared_api.py`: `test_health_reports_shared_store` now also asserts
+  `checkpointer == "postgres"`). Shared suite: **112 passed, 2 skipped**.
+- **Key dialog accessibility**: added `aria-modal`, `autoFocus` on the input and
+  Escape-to-close so the control is keyboard-operable. Smoke test still 17/17.
+- Docs (`docs/deployment.md`) note that checkpoints are shared in shared mode.

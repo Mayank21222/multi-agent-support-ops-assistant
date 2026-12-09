@@ -123,7 +123,11 @@ container) to remove the most visible cross-instance gaps:
 - the per-client rate-limit counter is shared, so replicas enforce one
   `RATE_LIMIT_PER_MINUTE` budget. This costs one Postgres write per request; if
   Postgres is unreachable the in-process bucket is used instead, so the limit
-  never fails open because the ledger blipped.
+  never fails open because the ledger blipped;
+- **LangGraph checkpoints are stored in the same Postgres**, so a workflow paused
+  on one instance resumes on any other instance that can reach the ledger. With
+  no `SHARED_DATABASE_URL` set, checkpoints stay in the local SQLite file
+  (instance-local, as before).
 
 Install the extra and add the variable in Vercel:
 

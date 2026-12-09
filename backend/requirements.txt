@@ -5,6 +5,7 @@
 # frontend/ is built with npm instead.
 langgraph==0.6.11
 langgraph-checkpoint-sqlite>=2.0.10,<3
+langgraph-checkpoint-postgres>=2.0.0,<3
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 pydantic>=2.8,<3

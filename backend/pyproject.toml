@@ -37,6 +37,7 @@ memory = [
 ]
 shared = [
   "psycopg[binary]>=3.2,<4",
+  "langgraph-checkpoint-postgres>=2.0.0,<3",
 ]
 
 [project.scripts]
