@@ -23,6 +23,7 @@ export interface Health {
   queue_stale?: number;
   memory_facts?: number;
   serverless: boolean;
+  shared_store?: boolean;
   eval_providers: string[];
   auth_mode?: "demo" | "api_key";
   version: string;
