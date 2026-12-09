@@ -106,7 +106,8 @@ async function evaluate(expression) {
   return result.result.value;
 }
 
-async function waitFor(expression, label, timeout = 25000) {
+// Hosted model calls can be slower than the local rule-based provider.
+async function waitFor(expression, label, timeout = 45000) {
   const start = Date.now();
   while (Date.now() - start < timeout) {
     if (await evaluate(expression)) {
