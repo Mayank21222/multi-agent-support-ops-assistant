@@ -169,7 +169,7 @@ async function sendMessage(text) {
 
 async function openTab(name) {
   await evaluate(
-    `document.querySelector('[role="tab"][aria-label=${JSON.stringify(name)}]').click()`,
+    `[...document.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent.includes(${JSON.stringify(name)})).click()`,
   );
   await new Promise((resolve) => setTimeout(resolve, 400));
 }
@@ -249,7 +249,7 @@ async function main() {
   // the conversation is a second source of truth. Block that endpoint, press
   // Refresh, and the badge should still report the pending decision.
   const badgeBefore = await evaluate(
-    "Number(document.querySelector('[aria-label=\"Approvals\"] .nav-badge')?.textContent ?? 0)",
+    "parseInt(document.querySelector('#nav-approvals .nav-badge')?.textContent ?? '0', 10) || 0",
   );
   check(badgeBefore >= 1, "approval badge shows the pending decision");
   await send("Network.enable");
@@ -259,7 +259,7 @@ async function main() {
   );
   await new Promise((resolve) => setTimeout(resolve, 1200));
   const badgeAfter = await evaluate(
-    "Number(document.querySelector('[aria-label=\"Approvals\"] .nav-badge')?.textContent ?? 0)",
+    "parseInt(document.querySelector('#nav-approvals .nav-badge')?.textContent ?? '0', 10) || 0",
   );
   check(badgeAfter >= 1, "badge survives an instance that cannot list approvals");
   await send("Network.setBlockedURLs", { urls: [] });

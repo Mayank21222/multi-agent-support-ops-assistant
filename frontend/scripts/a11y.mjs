@@ -1,0 +1,338 @@
+#!/usr/bin/env node
+// Accessibility audit for the built console.
+//
+// Injects axe-core into the page over the DevTools Protocol, scans all four
+// tabs in light and dark themes, and checks the core keyboard paths manually.
+// This is an automated proxy for a screen-reader pass, not a substitute for one.
+//
+//   SMOKE_BASE=http://127.0.0.1:4173 node frontend/scripts/a11y.mjs
+
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import axe from "axe-core";
+
+const BASE = process.env.SMOKE_BASE ?? "http://127.0.0.1:5173";
+const CHROME =
+  process.env.CHROME_PATH ??
+  [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ].find((candidate) => fs.existsSync(candidate));
+
+if (!CHROME) {
+  console.error("No Chrome binary found. Set CHROME_PATH and retry.");
+  process.exit(2);
+}
+
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), "support-ops-a11y-"));
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+const cdpPort = await freePort();
+const chrome = spawn(
+  CHROME,
+  [
+    "--headless=new",
+    `--remote-debugging-port=${cdpPort}`,
+    `--user-data-dir=${profile}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-gpu",
+    "--disable-dev-shm-usage",
+    "--disable-setuid-sandbox",
+    "--no-sandbox",
+    "about:blank",
+  ],
+  { stdio: "ignore" },
+);
+
+let ws;
+let sessionId;
+let targetId;
+let nextId = 1;
+const pending = new Map();
+const events = new Map();
+const failures = [];
+
+function send(method, params = {}) {
+  const id = nextId++;
+  ws.send(JSON.stringify({ id, method, params, sessionId }));
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+
+function once(method) {
+  return new Promise((resolve) => {
+    const waiters = events.get(method) ?? [];
+    waiters.push(resolve);
+    events.set(method, waiters);
+  });
+}
+
+async function evaluate(expression) {
+  const result = await send("Runtime.evaluate", {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  });
+  if (result.exceptionDetails) {
+    throw new Error(result.exceptionDetails.text ?? "page evaluation failed");
+  }
+  return result.result.value;
+}
+
+async function waitFor(expression, label, timeout = 30000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (await evaluate(expression)) return;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  failures.push(`timeout: ${label}`);
+}
+
+async function connect() {
+  for (let i = 0; i < 200; i += 1) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${cdpPort}/json/version`);
+      if (response.ok) {
+        const version = await response.json();
+        ws = new WebSocket(version.webSocketDebuggerUrl);
+        await new Promise((resolve, reject) => {
+          ws.onopen = resolve;
+          ws.onerror = () => reject(new Error("Could not connect to Chrome DevTools"));
+        });
+        ws.onmessage = (event) => {
+          const message = JSON.parse(event.data);
+          if (message.id && pending.has(message.id)) {
+            const { resolve, reject } = pending.get(message.id);
+            pending.delete(message.id);
+            message.error
+              ? reject(new Error(JSON.stringify(message.error)))
+              : resolve(message.result);
+            return;
+          }
+          const waiters = events.get(message.method);
+          if (waiters) {
+            events.delete(message.method);
+            for (const resolve of waiters) resolve(message.params);
+          }
+        };
+        return;
+      }
+    } catch {
+      /* not listening yet */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("Chrome did not expose DevTools");
+}
+
+async function scan(name) {
+  const result = await evaluate(`axe.run(document, {
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
+  }).then((r) => r.violations.map((v) => ({
+    id: v.id,
+    impact: v.impact,
+    help: v.help,
+    nodes: v.nodes.slice(0, 4).map((n) => n.target.join(" ")),
+    summary: v.nodes[0]?.failureSummary ?? "",
+  })))`);
+
+  if (result.length === 0) {
+    console.log(`  ok  ${name}: no WCAG A/AA violations`);
+    return;
+  }
+  for (const violation of result) {
+    failures.push(`${name}: ${violation.id} (${violation.impact}) — ${violation.help}`);
+    console.error(`  FAIL ${name}: ${violation.id} (${violation.impact})`);
+    console.error(`       ${violation.help}`);
+    for (const target of violation.nodes) console.error(`       at ${target}`);
+    if (violation.summary) {
+      console.error(`       ${violation.summary.split("\n").slice(0, 2).join(" ")}`);
+    }
+  }
+}
+
+async function setTheme(theme) {
+  await evaluate(`document.querySelector('.theme-toggle')?.click()`);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const current = await evaluate("document.documentElement.dataset.theme");
+  if (current !== theme) throw new Error(`could not switch to ${theme} theme`);
+}
+
+async function openTab(name) {
+  await evaluate(
+    `[...document.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent.includes(${JSON.stringify(name)})).click()`,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 450));
+}
+
+async function typeMessage(text) {
+  await evaluate(`(() => {
+    const area = document.querySelector('.chat-composer textarea');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(area, ${JSON.stringify(text)});
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  await evaluate(`(() => {
+    [...document.querySelectorAll('.chat-composer button')]
+      .find((button) => button.textContent.trim() === 'Send').click();
+    return true;
+  })()`);
+}
+
+async function run() {
+  await connect();
+  ({ targetId } = await send("Target.createTarget", { url: "about:blank" }));
+  ({ sessionId } = await send("Target.attachToTarget", { targetId, flatten: true }));
+  await send("Page.enable");
+  await send("Runtime.enable");
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 950,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+
+  const loaded = once("Page.loadEventFired");
+  await send("Page.navigate", { url: `${BASE}${BASE.includes("?") ? "&" : "?"}a11y=${Date.now()}` });
+  await loaded;
+  await waitFor("!!document.querySelector('.chat-composer textarea')", "console loads");
+  await evaluate(axe.source);
+
+  // Seed one completed request and one pending approval so the scans cover
+  // populated cards, not only empty states.
+  await typeMessage("Please refund ₹40 for invoice INV-1002 because I was overcharged.");
+  await waitFor(
+    "[...document.querySelectorAll('.pill')].some((p) => p.textContent.trim() === 'Done')",
+    "completed refund",
+  );
+  await typeMessage("Please refund ₹500 for invoice INV-1001 because I was double charged.");
+  await waitFor(
+    "[...document.querySelectorAll('.pill')].some((p) => p.textContent.trim() === 'Needs approval')",
+    "pending approval",
+  );
+  await evaluate("document.querySelectorAll('.task-details').forEach((node) => { node.open = true; })");
+
+  const TABS = [
+    ["New request", "request"],
+    ["Approvals", "approvals"],
+    ["Activity", "activity"],
+    ["Guide", "guide"],
+  ];
+
+  console.log("Accessibility scan (light theme)");
+  for (const [label, name] of TABS) {
+    await openTab(label);
+    await scan(name);
+  }
+
+  console.log("Accessibility scan (dark theme)");
+  await setTheme("dark");
+  for (const [label, name] of TABS) {
+    await openTab(label);
+    await scan(`${name} (dark)`);
+  }
+
+  // Keyboard paths a mouse-only test would miss.
+  console.log("Keyboard checks");
+  await openTab("Guide");
+  await evaluate("document.getElementById('nav-guide').focus()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowDown", code: "ArrowDown" });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowDown", code: "ArrowDown" });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const afterArrow = await evaluate(
+    "({ tab: document.activeElement?.id, selected: document.querySelector('[role=tab][aria-selected=true]')?.id })",
+  );
+  if (afterArrow.tab === "nav-request" && afterArrow.selected === "nav-request") {
+    console.log("  ok  arrow keys move between tabs and move focus");
+  } else {
+    failures.push(`arrow keys: ${JSON.stringify(afterArrow)}`);
+    console.error(`  FAIL arrow keys: ${JSON.stringify(afterArrow)}`);
+  }
+
+  await evaluate(`(() => {
+    const summary = document.querySelector('.task-details > summary');
+    summary.focus();
+    return true;
+  })()`);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter" });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter" });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const detailsOpen = await evaluate("document.querySelector('.task-details')?.open === true");
+  if (detailsOpen) console.log("  ok  Enter toggles the details disclosure");
+  else {
+    failures.push("details disclosure did not open with Enter");
+    console.error("  FAIL details disclosure did not open with Enter");
+  }
+
+  await openTab("Activity");
+  await evaluate("document.querySelector('.select-trigger')?.focus()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter" });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter" });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const selectOpen = await evaluate("!!document.querySelector('.select-menu')");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const selectClosed = await evaluate("!document.querySelector('.select-menu')");
+  if (selectOpen && selectClosed) {
+    console.log("  ok  filter menu opens with Enter and closes with Escape");
+  } else {
+    failures.push("filter menu keyboard path failed");
+    console.error("  FAIL filter menu keyboard path failed");
+  }
+
+  const labels = await evaluate(
+    "[...document.querySelectorAll('[role=tab]')].map((tab) => (tab.getAttribute('aria-label') || tab.textContent).trim())",
+  );
+  if (labels.every(Boolean)) console.log("  ok  every navigation tab has an accessible name");
+  else {
+    failures.push(`missing tab names: ${JSON.stringify(labels)}`);
+    console.error(`  FAIL missing tab names: ${JSON.stringify(labels)}`);
+  }
+}
+
+try {
+  await run();
+} catch (error) {
+  failures.push(error.message);
+  console.error(error);
+} finally {
+  try {
+    if (targetId) await send("Target.closeTarget", { targetId });
+  } catch {
+    /* browser may already be gone */
+  }
+  ws?.close();
+  chrome.kill("SIGTERM");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  try {
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {
+    /* harmless temp profile */
+  }
+}
+
+if (failures.length > 0) {
+  console.error(`\nAccessibility audit failed (${failures.length}):`);
+  for (const failure of failures) console.error(` - ${failure}`);
+  process.exit(1);
+}
+console.log("\nAccessibility audit passed.");

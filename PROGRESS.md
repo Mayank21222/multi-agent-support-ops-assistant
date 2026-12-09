@@ -618,3 +618,33 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
 - Verified: `npm run smoke` (17/17 checks) locally and against the live
   deployment, `pytest` (94 passed, 2 skipped), ruff, `npm run build`, and a
   deployed Chrome run at 1440px and 390px.
+
+## 2026-12-09 — Milestone 25: accessibility audit, CI upgrades, last serverless gaps
+
+- **axe-core audit.** Added `frontend/scripts/a11y.mjs`; it scans all four tabs
+  in light and dark themes against WCAG 2.0/2.1/2.2 A/AA and checks keyboard tab
+  navigation, the details disclosure and the filter listbox. Initial run found
+  16 serious issues; all are fixed:
+  - `--muted-2` was 3.2–3.4:1 on light surfaces and 3.7:1 in dark. Retuned both
+    themes (now ≥4.6:1), plus `.chat-who`, `.flow-tag` and `.dataflow-label`.
+  - Icon-only mobile tabs had `display:none` labels, so their accessible name
+    disappeared. Labels are now visually hidden, not removed. The icon-only nav
+    no longer overrides the name with `aria-label`.
+  - The approval-count badge and the filter trigger now include their visible
+    text in their accessible names (screen-reader-only words instead of
+    conflicting `aria-label`s).
+- **Keyboard paths verified:** Arrow keys move between tabs and focus, Enter
+  toggles Details, Enter/Escape control the filter menu, every tab has a name.
+- **CI actions upgraded** to `checkout@v7`, `setup-node@v7`, `setup-python@v7`,
+  removing the Node 20 deprecation warnings. The accessibility audit runs in
+  the same Chrome job after the smoke test.
+- **Serverless gaps left as code-only:** a decision that lands on an instance
+  without the approval row replays from the signed token; the badge and list
+  fall back to conversation state. A `409` deliberately does not replay, since
+  it can mean the approval was already decided and replaying would risk a
+  second refund. A shared database is still required for approvals created on
+  an instance the browser has never seen and for cross-instance
+  `Idempotency-Key`; that is an infrastructure decision, not something a
+  static-plus-function deployment can solve locally.
+- Verified: `npm run a11y` (8 scans + 4 keyboard checks), `npm run smoke`
+  (17/17), `pytest` (94 passed, 2 skipped), ruff, and `npm run build`.

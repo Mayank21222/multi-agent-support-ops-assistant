@@ -213,10 +213,10 @@ export function Select<T extends string | number>({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        aria-label={ariaLabel}
         aria-activedescendant={open ? `${listId}-${active}` : undefined}
         onClick={() => (open ? close() : openMenu())}
       >
+        <span className="sr-only">{ariaLabel}</span>
         <span className="select-value">{selected?.label ?? "—"}</span>
         <IconChevronDown size={15} className="select-caret" />
       </button>

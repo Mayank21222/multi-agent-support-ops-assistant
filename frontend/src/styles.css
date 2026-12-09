@@ -8,7 +8,7 @@
   --ink: #111427;
   --ink-2: #2a2f42;
   --muted: #5d6478;
-  --muted-2: #858ca0;
+  --muted-2: #667085;
   --line: #e5e8f0;
   --line-strong: #d5d9e6;
 
@@ -48,7 +48,7 @@
   --ink: #e7ebf7;
   --ink-2: #c3c9da;
   --muted: #8a93ab;
-  --muted-2: #6b7390;
+  --muted-2: #8a93ab;
   --line: #262b3d;
   --line-strong: #333a52;
 
@@ -250,6 +250,18 @@ hr {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .nav-item {
@@ -1899,8 +1911,18 @@ details[open] > summary::before {
     min-width: 0;
   }
 
+  /* Keep the label in the accessibility tree when the bar is icon-only; a
+     display:none span would leave the tab with no accessible name. */
   .nav-item span:not(.nav-badge) {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 
   .nav-item {
@@ -2445,7 +2467,7 @@ code {
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--brand-deep);
+  color: var(--brand);
   background: var(--brand-soft);
   border-radius: 999px;
   padding: 2px 8px;
@@ -2500,7 +2522,7 @@ code {
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--brand-deep);
+  color: var(--brand);
 }
 
 .dataflow-list {
@@ -2933,7 +2955,7 @@ code {
   font-weight: 720;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--muted-2);
+  color: var(--muted);
 }
 
 .chat-assistant-head {

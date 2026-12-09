@@ -288,8 +288,9 @@ explains the durable variants (Docker, Render, persistent disk/Postgres).
 Expected: `94 passed, 2 skipped`. The suite uses temporary databases and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
 or network access is required. `.github/workflows/ci.yml` runs the backend
-correctness lint (ruff `E9`/`F`), pytest, the console type-check/build, and a
-real Chrome smoke test on every push and pull request.
+correctness lint (ruff `E9`/`F`), pytest, the console type-check/build, a real
+Chrome smoke test, and an axe-core accessibility scan on every push and pull
+request.
 
 ### Browser smoke test
 
@@ -310,6 +311,21 @@ SMOKE_BASE=https://support-ops-assistant.vercel.app node frontend/scripts/smoke.
 
 Set `CHROME_PATH` if Chrome is not in a standard location. The script exits
 non-zero on the first failed check and prints every assertion it ran.
+
+### Accessibility audit
+
+The audit injects axe-core into the built console and scans every tab in light
+and dark themes against WCAG 2.0/2.1/2.2 A and AA. It also checks keyboard
+tabs (Arrow keys), the details disclosure (Enter), the filter listbox
+(Enter/Escape), and accessible names.
+
+```bash
+npm run a11y --prefix frontend
+SMOKE_BASE=https://support-ops-assistant.vercel.app npm run a11y --prefix frontend
+```
+
+This is an automated proxy for a screen-reader pass, not a substitute for
+testing with VoiceOver/NVDA.
 
 ### Docker
 
