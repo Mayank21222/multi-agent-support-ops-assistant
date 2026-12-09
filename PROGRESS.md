@@ -666,11 +666,14 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
   Database approval hooks mirror on create/decide/expire outside the SQLite
   write lock. The ledger is best-effort and never breaks the local workflow;
   `/health` reports `shared_store`.
-- **Real integration tests.** `tests/test_shared_store.py` runs six tests
-  against a real Postgres (two runtimes with separate SQLite files): shared
-  listing, cross-instance replay, idempotent retry, busy claim, stale takeover,
-  and the health flag. CI now starts a `postgres:16-alpine` service and installs
-  `.[dev,shared]`; 100 pass, 2 skipped.
+- **Real integration tests.** `tests/test_shared_store.py` runs six runtime
+  tests against a real Postgres (two runtimes with separate SQLite files), and
+  `tests/test_shared_api.py` runs four HTTP tests through two separate FastAPI
+  apps: shared listing, cross-instance replay, idempotent retry, busy claim,
+  stale takeover, health flag, and the live endpoints. The HTTP tests caught a
+  real bug: `/approvals/pending` read local SQLite directly and bypassed the
+  shared merge. `Runtime.list_approvals` now routes pending reads through the
+  merged view. CI starts `postgres:16-alpine`; 104 pass, 2 skipped.
 - **Screen-reader structure check.** The axe audit now reads Chrome's
   accessibility tree and fails on any unnamed button/link/tab/textbox/combobox
   or when no headings are exposed.
@@ -678,6 +681,14 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
   history, pending approval, Approvals, Activity, Guide light/dark on desktop,
   and New request/Approvals/Activity/Guide at 390px in both themes.
 - **README badges** for CI, live demo, Python 3.12, Node 22 and the test count.
+- **Screen-reader structure.** Every tab/theme state is checked for unnamed
+  interactive controls, and headings must start at h1 with no level skipped.
+  This found and fixed two skips (history h3 and Guide h4 beneath h2). The audit
+  cannot replace a human listening pass; a VoiceOver/NVDA checklist remains the
+  manual step.
+- **Live shared mode not enabled:** the user declined creating an external
+  database account. Production stays SQLite-only (`shared_store: false`); the
+  mode is one `SHARED_DATABASE_URL` away and is covered by real Postgres tests.
 - Remaining boundary: tasks/events/checkpoints are still per-instance. A
   `GET /tasks/{id}` for a task that only ever existed on a gone instance still
   404s; full durability needs the persistent-volume deployment documented in

@@ -261,7 +261,7 @@ export default function Guide() {
 
         <div className="fixed-ledger">
           <div className="fixed-col">
-            <h4>Fixed — the same on every run</h4>
+            <h3 className="minor-heading">Fixed — the same on every run</h3>
             <ul>
               {FIXED.map((item) => (
                 <li key={item}>{item}</li>
@@ -269,7 +269,7 @@ export default function Guide() {
             </ul>
           </div>
           <div className="fixed-col is-mutable">
-            <h4>Changes as the demo is used</h4>
+            <h3 className="minor-heading">Changes as the demo is used</h3>
             <ul>
               {CHANGING.map((item) => (
                 <li key={item}>{item}</li>
@@ -293,7 +293,7 @@ export default function Guide() {
           ))}
         </div>
 
-        <h4>Customers and invoices</h4>
+        <h3 className="minor-heading">Customers and invoices</h3>
         <p className="muted small">
           Every invoice is already paid; the amount is what can still be refunded, minus any refund
           already issued. Emails end in <code>@example.test</code>.
@@ -335,7 +335,7 @@ export default function Guide() {
           </table>
         </div>
 
-        <h4>Open cases</h4>
+        <h3 className="minor-heading">Open cases</h3>
         <p className="muted small">
           Cases carry the earlier troubleshooting notes the assistant reads before replying. A message
           without a case gets one created for it.
@@ -365,7 +365,7 @@ export default function Guide() {
           </table>
         </div>
 
-        <h4>Help articles</h4>
+        <h3 className="minor-heading">Help articles</h3>
         <p className="muted small">
           Technical requests are matched to an article by keywords in the customer&apos;s message.
         </p>
@@ -377,7 +377,7 @@ export default function Guide() {
           ))}
         </ul>
 
-        <h4>What happens to a refund</h4>
+        <h3 className="minor-heading">What happens to a refund</h3>
         <ul className="data-example">
           {REFUNDS.map((item) => (
             <li key={item.request}>

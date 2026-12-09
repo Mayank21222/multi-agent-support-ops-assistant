@@ -142,6 +142,45 @@ async function connect() {
   throw new Error("Chrome did not expose DevTools");
 }
 
+const structure = { unnamed: [], headingIssues: [], states: 0 };
+
+async function checkTree(name) {
+  const { nodes } = await send("Accessibility.getFullAXTree");
+  structure.states += 1;
+  const interactive = new Set(["button", "link", "tab", "textbox", "combobox", "checkbox"]);
+  for (const node of nodes) {
+    if (node.ignored) continue;
+    if (interactive.has(node.role?.value) && !(node.name?.value ?? "").trim()) {
+      structure.unnamed.push(`${name}: ${node.role.value}`);
+    }
+  }
+  // Use DOM order for heading sequence: screen readers follow document order,
+  // while the flat AX node array is not guaranteed to be in reading order.
+  const headings = await evaluate(`
+    [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')]
+      .filter((heading) => heading.offsetParent !== null)
+      .map((heading) => ({
+        name: heading.textContent.trim(),
+        level: Number(heading.tagName.slice(1)),
+      }))
+  `);
+  if (headings.length === 0) {
+    structure.headingIssues.push(`${name}: no headings exposed`);
+    return;
+  }
+  if (headings[0].level !== 1) {
+    structure.headingIssues.push(`${name}: first heading is level ${headings[0].level}`);
+  }
+  for (let index = 1; index < headings.length; index += 1) {
+    if (headings[index].level > headings[index - 1].level + 1) {
+      structure.headingIssues.push(
+        `${name}: "${headings[index].name}" jumps from h${headings[index - 1].level} to h${headings[index].level}`,
+      );
+    }
+    if (!headings[index].name) structure.headingIssues.push(`${name}: empty heading`);
+  }
+}
+
 async function scan(name) {
   const result = await evaluate(`axe.run(document, {
     runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
@@ -214,6 +253,7 @@ async function run() {
   await send("Page.navigate", { url: `${BASE}${BASE.includes("?") ? "&" : "?"}a11y=${Date.now()}` });
   await loaded;
   await waitFor("!!document.querySelector('.chat-composer textarea')", "console loads");
+  await send("Accessibility.enable");
   await evaluate(axe.source);
 
   // Seed one completed request and one pending approval so the scans cover
@@ -241,6 +281,7 @@ async function run() {
   for (const [label, name] of TABS) {
     await openTab(label);
     await scan(name);
+    await checkTree(name);
   }
 
   console.log("Accessibility scan (dark theme)");
@@ -248,6 +289,7 @@ async function run() {
   for (const [label, name] of TABS) {
     await openTab(label);
     await scan(`${name} (dark)`);
+    await checkTree(`${name} (dark)`);
   }
 
   // Keyboard paths a mouse-only test would miss.
@@ -308,33 +350,20 @@ async function run() {
     console.error(`  FAIL missing tab names: ${JSON.stringify(labels)}`);
   }
 
-  // Inspect the accessibility tree the way a screen reader sees it, not only
-  // the DOM attributes axe checks.
-  await send("Accessibility.enable");
-  const { nodes } = await send("Accessibility.getFullAXTree");
-  const interactive = new Set(["button", "link", "tab", "textbox", "combobox", "checkbox"]);
-  const unnamed = nodes.filter(
-    (node) =>
-      !node.ignored &&
-      interactive.has(node.role?.value) &&
-      !(node.name?.value ?? "").trim(),
-  );
-  if (unnamed.length === 0) {
-    console.log("  ok  no unnamed interactive controls in the accessibility tree");
+  // Accessibility-tree review across every tab/theme state.
+  if (structure.unnamed.length === 0) {
+    console.log(
+      `  ok  ${structure.states} tab states have no unnamed interactive controls`,
+    );
   } else {
-    const detail = unnamed.map((node) => node.role?.value).join(", ");
-    failures.push(`unnamed controls: ${detail}`);
-    console.error(`  FAIL unnamed controls in accessibility tree: ${detail}`);
+    failures.push(`unnamed controls: ${structure.unnamed.join(", ")}`);
+    console.error(`  FAIL unnamed controls: ${structure.unnamed.join(", ")}`);
   }
-
-  const headings = nodes
-    .filter((node) => !node.ignored && node.role?.value === "heading")
-    .map((node) => (node.name?.value ?? "").trim());
-  if (headings.length > 0) {
-    console.log(`  ok  headings exposed to screen readers: ${headings.join(" / ")}`);
+  if (structure.headingIssues.length === 0) {
+    console.log("  ok  heading order and names are valid in the accessibility tree");
   } else {
-    failures.push("no headings in the accessibility tree");
-    console.error("  FAIL no headings in the accessibility tree");
+    failures.push(`heading structure: ${structure.headingIssues.join("; ")}`);
+    console.error(`  FAIL heading structure: ${structure.headingIssues.join("; ")}`);
   }
 }
 

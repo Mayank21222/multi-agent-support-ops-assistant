@@ -1,0 +1,114 @@
+"""HTTP-level shared-ledger tests across two FastAPI instances.
+
+Runs only with a real Postgres (see test_shared_store.py for the container
+command). Each app has its own SQLite files, exactly like two serverless
+instances, and shares only the PostgreSQL ledger.
+"""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+from app.shared import SharedStore
+
+URL = os.environ.get("TEST_SHARED_DATABASE_URL", "")
+pytestmark = pytest.mark.skipif(not URL, reason="TEST_SHARED_DATABASE_URL is not set")
+
+HIGH = "Please refund ₹500 for invoice INV-1001 because I was double charged."
+SMALL = "Please refund ₹40 for invoice INV-1002 because I was overcharged."
+
+
+def _settings(tmp_path, name: str) -> Settings:
+    return Settings(
+        database_path=str(tmp_path / f"{name}-api.sqlite"),
+        checkpoint_path=str(tmp_path / f"{name}-api-cp.sqlite"),
+        reports_path=str(tmp_path / f"{name}-api-reports"),
+        llm_provider="rulebased",
+        queue_start_worker=False,
+        enable_chroma=False,
+        log_json=False,
+        shared_database_url=URL,
+        shared_connect_timeout_seconds=3,
+    )
+
+
+@pytest.fixture(autouse=True)
+def clean_shared():
+    SharedStore(URL)._connect().close()
+    import psycopg
+
+    with psycopg.connect(URL, autocommit=True) as conn:
+        conn.execute("TRUNCATE shared_approvals, shared_idempotency")
+    yield
+
+
+@pytest.fixture()
+def apps(tmp_path):
+    with (
+        TestClient(create_app(_settings(tmp_path, "a"))) as first,
+        TestClient(create_app(_settings(tmp_path, "b"))) as second,
+    ):
+        yield first, second
+
+
+def test_pending_approval_created_on_a_is_visible_on_b(apps):
+    first, second = apps
+    created = first.post("/tasks", json={"user_id": "cust_001", "message": HIGH})
+    assert created.status_code == 200, created.text
+    approval = created.json()["approval"]
+
+    listed = second.get("/approvals/pending")
+    assert listed.status_code == 200
+    seen = [item for item in listed.json() if item["approval_id"] == approval["approval_id"]]
+    assert len(seen) == 1
+    assert seen[0]["resume_token"]
+
+
+def test_approval_created_on_a_can_be_rejected_through_b(apps):
+    first, second = apps
+    created = first.post("/tasks", json={"user_id": "cust_001", "message": HIGH}).json()
+    approval_id = created["approval"]["approval_id"]
+
+    token = next(
+        item["resume_token"]
+        for item in second.get("/approvals/pending").json()
+        if item["approval_id"] == approval_id
+    )
+    decided = second.post(
+        "/approvals/replay-decision",
+        json={"token": token, "decision": "reject", "decided_by": "Reviewer"},
+    )
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["status"] == "rejected"
+
+    # The originating instance must stop listing a decision made elsewhere.
+    assert first.get("/approvals/pending").json() == []
+
+
+def test_idempotent_post_returns_the_same_task_from_another_instance(apps):
+    first, second = apps
+    headers = {"Idempotency-Key": "api-shared-retry-1"}
+    body = {"user_id": "cust_001", "message": SMALL}
+
+    original = first.post("/tasks", json=body, headers=headers)
+    retry = second.post("/tasks", json=body, headers=headers)
+
+    assert original.status_code == 200
+    assert retry.status_code == 200
+    assert retry.json()["task_id"] == original.json()["task_id"]
+    assert retry.json()["status"] == "completed"
+    # The retry must not execute a second refund on the second instance.
+    assert second.get("/approvals/pending").json() == []
+    assert len(first.get("/tasks").json()) == 1
+
+
+def test_health_reports_shared_store(apps):
+    first, _ = apps
+    health = first.get("/health").json()
+    assert health["shared_store"] is True
+    assert health["database"] is True

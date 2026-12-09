@@ -4,7 +4,7 @@
 [![Live demo](https://img.shields.io/badge/demo-live-16a34a)](https://support-ops-assistant.vercel.app)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab)](https://www.python.org/downloads/)
 [![Node 22](https://img.shields.io/badge/node-22-339933)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/tests-100%20passed%20%C2%B7%202%20skipped-16a34a)](#tests)
+[![Tests](https://img.shields.io/badge/tests-104%20passed%20%C2%B7%202%20skipped-16a34a)](#tests)
 
 A production-style project that shows the parts of an agent system that are easy to
 skip: **human approval for risky actions, durable state, memory scoping,
@@ -315,8 +315,8 @@ survive across instances.
 ```
 
 Expected: `94 passed, 2 skipped` without a shared database. Set
-`TEST_SHARED_DATABASE_URL` to a Postgres URL to add six real integration tests
-(`100 passed, 2 skipped`). The suite uses temporary databases and does not touch
+`TEST_SHARED_DATABASE_URL` to a Postgres URL to add ten real integration tests
+(runtime and HTTP; `104 passed, 2 skipped`). The suite uses temporary databases and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
 or network access is required. `.github/workflows/ci.yml` runs the backend
 correctness lint (ruff `E9`/`F`), pytest, the console type-check/build, a real

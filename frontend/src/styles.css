@@ -118,7 +118,8 @@ h3 {
   letter-spacing: -0.03em;
 }
 
-h4 {
+h4,
+.minor-heading {
   font-size: 0.72rem;
   font-weight: 650;
   letter-spacing: 0.08em;
@@ -2590,7 +2591,7 @@ code {
   border-left-color: var(--amber);
 }
 
-.fixed-col h4 {
+.fixed-col .minor-heading {
   margin: 0;
   font-size: 0.82rem;
 }
@@ -2683,7 +2684,7 @@ code {
   gap: 4px;
 }
 
-.history h3 {
+.history h2 {
   margin: 2px 0 0;
   font-size: 0.72rem;
   font-weight: 700;

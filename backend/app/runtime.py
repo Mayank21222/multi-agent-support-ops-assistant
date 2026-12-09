@@ -669,6 +669,10 @@ class Runtime:
         limit: int = 100,
         offset: int = 0,
     ) -> list[ApprovalRecord]:
+        # The API's pending list must include the shared ledger, not only this
+        # instance's SQLite file.
+        if status is ApprovalStatus.PENDING:
+            return self.pending_approvals(user_id)[offset : offset + limit]
         return [
             self._with_resume_token(item)
             for item in self.db.list_approvals(status, limit, user_id=user_id, offset=offset)

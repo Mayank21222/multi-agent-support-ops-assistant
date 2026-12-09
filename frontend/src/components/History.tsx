@@ -13,7 +13,7 @@ export default function History({ task }: { task: TaskView }) {
 
   return (
     <section className="history" aria-label="What happened">
-      <h3>What happened</h3>
+      <h2>What happened</h2>
       <ol className="history-list">
         {steps.map((step, index) => (
           <li key={`${step.key}-${index}`} className={`history-step is-${step.tone}`}>
