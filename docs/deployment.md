@@ -149,8 +149,21 @@ docker compose up --build
 # API     → http://localhost:8000/docs
 ```
 
-`docker-compose.yml` runs the API with a named volume for `var/` and serves the
+docker-compose.yml runs the API with a named volume for `var/` and serves the
 built console through nginx, which proxies `/api` to the API container.
+
+### Shared ledger without an external account
+
+The same image already contains `psycopg`. To exercise the shared ledger with no
+external database, run the local override:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.shared.yml up --build
+```
+
+This starts a `postgres:16-alpine` service and points the API at it, so two API
+containers (or a restart) share approvals, idempotency, task snapshots and rate
+limits. The default `docker compose up` is unchanged and stays SQLite-only.
 
 API only:
 
@@ -162,6 +175,9 @@ docker run -p 8000:8000 \
   -v "$PWD/var:/app/var" \
   support-ops-api
 ```
+
+`docker-compose.yml` runs the API with a named volume for `var/` and serves the
+built console through nginx, which proxies `/api` to the API container.
 
 ## 4. Split: API on Render, console on any static host
 

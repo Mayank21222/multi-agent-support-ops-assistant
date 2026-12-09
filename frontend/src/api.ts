@@ -2,8 +2,33 @@
 // console only renders responses and forwards reviewer decisions.
 
 const BASE = (import.meta.env.VITE_API_BASE ?? "/api").replace(/\/$/, "");
-const API_KEY = import.meta.env.VITE_API_KEY as string | undefined;
+const ENV_API_KEY = (import.meta.env.VITE_API_KEY as string | undefined)?.trim() || undefined;
+const KEY_STORAGE = "support-ops.api-key";
 const DEFAULT_TIMEOUT_MS = 130_000;
+
+/** Read the API key from this tab's storage, falling back to the build-time key. */
+export function getApiKey(): string | undefined {
+  try {
+    const stored = sessionStorage.getItem(KEY_STORAGE)?.trim();
+    if (stored) return stored;
+  } catch {
+    /* storage may be unavailable */
+  }
+  return ENV_API_KEY;
+}
+
+/** Store or clear the API key used for this tab. */
+export function setApiKey(value: string | null): void {
+  try {
+    if (value && value.trim()) {
+      sessionStorage.setItem(KEY_STORAGE, value.trim());
+    } else {
+      sessionStorage.removeItem(KEY_STORAGE);
+    }
+  } catch {
+    /* ignore */
+  }
+}
 
 export const API_BASE = BASE;
 
@@ -51,8 +76,9 @@ export async function api<T>(
   if (rest.body !== undefined && headers["Content-Type"] === undefined) {
     headers["Content-Type"] = "application/json";
   }
-  if (API_KEY) {
-    headers["X-API-Key"] = API_KEY;
+  const apiKey = getApiKey();
+  if (apiKey) {
+    headers["X-API-Key"] = apiKey;
   }
 
   const controller = new AbortController();

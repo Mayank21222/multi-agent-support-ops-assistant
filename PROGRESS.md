@@ -770,3 +770,20 @@ without an external account, and finish the manual accessibility follow-up.
   behaviour, its one-write-per-request cost, and the fallback.
 - Verified: `112 passed, 2 skipped` with real Postgres, `94 passed, 20 skipped`
   with SQLite only, ruff clean.
+
+## 2026-12-09 — Milestone 30: no-account mitigations and runtime key entry
+
+- **The console no longer needs a key baked into the bundle.** `api.ts` now
+  reads the key from `sessionStorage` first, then `VITE_API_KEY`. A **Key**
+  button opens a small dialog to paste or clear a key for the current tab, so a
+  public build can ship key-free and a reviewer can supply one at runtime. The
+  key never leaves the tab.
+- **Shared mode is runnable with zero accounts.** Added
+  `docker-compose.shared.yml`, an override that starts `postgres:16-alpine` and
+  points the API at it, so two containers (or a restart) share approvals,
+  idempotency, task snapshots and rate limits without any external database.
+  The default `docker compose up` is unchanged.
+- **Docs** (`README.md`, `docs/deployment.md`) describe the runtime key entry,
+  the override and the remaining auth boundary.
+- Verified: `npm run build` (tsc + Vite) still passes and the browser smoke test
+  passes with the new **Key** control (17/17 checks).

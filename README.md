@@ -744,9 +744,12 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
   a shared-key model: keys are not per user and there is no login/session or key
   rotation UI. Segregation of duties is enforced: a requester cannot approve or
   reject their own approval, and every decision is written to an audit log.
-- The React console has no authentication of its own. `VITE_API_KEY` embeds one
-  key in the static bundle, so a public deployment should serve the console
-  behind your own auth proxy rather than relying on that key for real data.
+- The React console has no authentication of its own. `VITE_API_KEY` can still
+  embed one key in the static bundle, but the console now also accepts a key
+  typed into the **Key** button for the current tab (stored in sessionStorage,
+  never in the bundle), so a public deployment can keep the build key-free and
+  let a reviewer paste a key at runtime. Serve the console behind your own auth
+  proxy before relying on it for real data.
 - Rate limiting is a token bucket. It is shared across instances only when
   `SHARED_DATABASE_URL` is configured (one Postgres write per request); without
   it each replica enforces its own budget, so add an edge/gateway limit for a

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, getApiKey, setApiKey } from "./api";
 import { clearSession } from "./session";
 import type { Approval, Health, TaskView } from "./types";
 import Sidebar from "./components/Sidebar";
@@ -86,6 +86,8 @@ function Console() {
   const [focusNonce, setFocusNonce] = useState(0);
   // Clearing is destructive, so it always asks first.
   const [confirmNewSession, setConfirmNewSession] = useState(false);
+  const [keyDialogOpen, setKeyDialogOpen] = useState(false);
+  const [keyDraft, setKeyDraft] = useState("");
   const threadRef = useRef<TaskView[]>([]);
   // Overlapping polls are possible (5s live poll + manual Refresh); only the
   // newest response may write state, so an older one cannot undo a newer sync.
@@ -405,6 +407,16 @@ function Console() {
             </div>
             <div className="head-actions">
               <button
+                className="btn btn-ghost"
+                onClick={() => {
+                  setKeyDraft(getApiKey() ?? "");
+                  setKeyDialogOpen(true);
+                }}
+                title="Set the API key for this tab (overrides the build-time key)"
+              >
+                <span>Key</span>
+              </button>
+              <button
                 className="theme-toggle theme-toggle-compact"
                 onClick={onToggleTheme}
                 aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
@@ -436,6 +448,49 @@ function Console() {
               )}
             </div>
           </header>
+
+          {keyDialogOpen && (
+            <div className="banner" role="dialog" aria-label="API key">
+              <span>
+                <strong>API key for this tab.</strong> Stored in sessionStorage only; leave blank to
+                use the build-time key (if any).
+              </span>
+              <input
+                type="password"
+                value={keyDraft}
+                onChange={(event) => setKeyDraft(event.target.value)}
+                placeholder="paste API key"
+                style={{ width: "100%", marginTop: "0.5rem" }}
+                autoComplete="off"
+              />
+              <div className="inline-form" style={{ marginTop: "0.5rem" }}>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setApiKey(keyDraft);
+                    setKeyDialogOpen(false);
+                    toast.push("API key saved for this tab.", "info");
+                  }}
+                >
+                  Save
+                </button>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    setApiKey(null);
+                    setKeyDraft("");
+                    setKeyDialogOpen(false);
+                    toast.push("API key cleared for this tab.", "info");
+                  }}
+                >
+                  Clear
+                </button>
+                <button className="btn btn-ghost" onClick={() => setKeyDialogOpen(false)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
 
           {confirmNewSession && (
             <div className="banner banner-warn confirm-clear" role="alert">
