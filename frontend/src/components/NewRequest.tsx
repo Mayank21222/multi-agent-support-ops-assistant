@@ -123,7 +123,7 @@ export default function NewRequest({
           </button>
           <span className="muted small chat-context-note">
             {userId.trim().length < 3
-              ? "User id needs at least 3 characters before you can send."
+              ? "Enter a user id with at least 3 characters before sending."
               : "Saved in this browser — reload restores it, Refresh only syncs."}
           </span>
         </div>
@@ -139,7 +139,7 @@ export default function NewRequest({
             <div className="chat-empty">
               <p className="muted">
                 Nothing here yet. Type a customer message or tap an example — every reply stays in
-                this box, <strong>Details</strong> opens its pipeline, timings and logs, and the
+                this box, <strong>Details</strong> shows the steps taken and timings, and the
                 conversation is saved in this browser until you start a new session.
               </p>
             </div>

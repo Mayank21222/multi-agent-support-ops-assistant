@@ -136,7 +136,7 @@ const LIMITS = [
   {
     limit: "Replies are model-generated",
     handling:
-      "Open Details on any reply to read the route, lookups, timings and execution log before trusting the answer.",
+      "Open Details on any reply to see the steps taken and timings before trusting the answer.",
   },
   {
     limit: "The shared demo has no sign-in",

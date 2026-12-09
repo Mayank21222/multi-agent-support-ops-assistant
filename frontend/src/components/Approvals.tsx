@@ -204,7 +204,7 @@ export default function Approvals({
                   <dd>{money(context.invoice?.amount_inr)}</dd>
                 </div>
                 <div>
-                  <dt>Auto-approval limit</dt>
+                  <dt>Automatic approval limit</dt>
                   <dd>{money(context.policy_limit_inr)}</dd>
                 </div>
               </dl>

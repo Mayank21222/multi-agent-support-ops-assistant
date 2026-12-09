@@ -27,6 +27,15 @@ function pretty(value: string | null | undefined): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** Friendly name for who handled the request, without internal route names. */
+function ownerLabel(task: TaskView): string {
+  if (task.worker === "billing" || task.route === "billing_worker") return "Billing";
+  if (task.worker === "technical" || task.route === "technical_worker") return "Technical";
+  if (task.route === "clarify") return "Clarification";
+  if (task.route === "respond") return "Direct answer";
+  return pretty(task.worker || task.route);
+}
+
 /** Execution-log entries carry free-form `data`; summarise the scalar keys. */
 function summarize(data: unknown): string {
   if (!data || typeof data !== "object") return "";
@@ -264,15 +273,14 @@ export default function TaskCard({ task, onUpdate }: {
         <summary>
           <span>Details</span>
           <span className="details-hint">
-            {task.worker ? pretty(task.worker).replace(/worker/i, "agent") : pretty(task.route)} ·{" "}
-            {task.step_count} of {task.max_steps} steps
+            {ownerLabel(task)} · {task.step_count} of {task.max_steps} steps
           </span>
         </summary>
 
         <div className="task-details-body">
           <div className="task-top">
             <code className="task-id">{task.task_id}</code>
-            <CopyButton value={task.task_id} label="Copy task id" />
+            <CopyButton value={task.task_id} label="Copy reference" />
             <span className="muted small">
               <time dateTime={task.created_at} title={timestamp(task.created_at)}>
                 {relativeTime(task.created_at)}
@@ -284,10 +292,10 @@ export default function TaskCard({ task, onUpdate }: {
 
           {task.execution_log.length > 0 && (
             <section className="task-log">
-              <h4>Execution log ({task.execution_log.length} steps)</h4>
+              <h4>Steps taken ({task.execution_log.length})</h4>
               <p className="muted small log-context">
-                user <code>{task.user_id}</code> · case <code>{task.case_id || "—"}</code> ·
-                provider <code>{task.provider}</code>
+                for <code>{task.user_id}</code> · case <code>{task.case_id || "—"}</code> ·
+                assistant <code>{task.provider}</code>
               </p>
               <ol className="timeline">
                 {task.execution_log.map((entry, index) => {

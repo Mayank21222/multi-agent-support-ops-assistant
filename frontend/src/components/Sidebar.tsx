@@ -75,7 +75,7 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
         </span>
         <div className="brand-text">
           <strong>Support Ops</strong>
-          <small>Multi-agent console</small>
+          <small>Support console</small>
         </div>
       </div>
 
@@ -112,12 +112,12 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
         <div className="health-card">
           <div className="health-card-head">
             <span className={`dot ${health?.status === "ok" ? "dot-ok" : "dot-bad"}`} aria-hidden />
-            <strong>{health ? `API ${health.status}` : error ? "API unreachable" : "Connecting…"}</strong>
+            <strong>{health ? `Service ${health.status === "ok" ? "working" : health.status}` : error ? "Service unavailable" : "Connecting…"}</strong>
           </div>
           {health && (
             <dl className="facts">
               <div>
-                <dt>Provider</dt>
+                <dt>Assistant</dt>
                 <dd>
                   {providerParts(health.provider).map((part, index) => (
                     <span key={`${part.label}-${index}`}>
@@ -130,20 +130,20 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
                       )}
                     </span>
                   ))}
-                  {!health.provider_healthy && <span className="pill pill-failed">unhealthy</span>}
+                  {!health.provider_healthy && <span className="pill pill-failed">not responding</span>}
                 </dd>
               </div>
               <div>
-                <dt>Database</dt>
-                <dd>{health.database ? "connected" : "unavailable"}</dd>
+                <dt>Saved records</dt>
+                <dd>{health.database ? "available" : "unavailable"}</dd>
               </div>
               <div>
-                <dt>Queue</dt>
+                <dt>Background tasks</dt>
                 <dd>
-                  {health.queue_pending} pending
-                  {health.queue_running ? ` · ${health.queue_running} running` : ""}
+                  {health.queue_pending} waiting
+                  {health.queue_running ? ` · ${health.queue_running} in progress` : ""}
                   {health.queue_stale ? (
-                    <span className="pill pill-failed">{health.queue_stale} stale</span>
+                    <span className="pill pill-failed">{health.queue_stale} stuck</span>
                   ) : null}
                 </dd>
               </div>

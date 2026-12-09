@@ -461,8 +461,8 @@ function Console() {
             <div className="banner banner-warn" role="alert">
               <IconAlert size={16} />
               <span>
-                The API is running but one dependency is degraded. Check the provider, database and
-                checkpointer status before trusting results.
+                The service is running, but something behind it is degraded. Check the status panel
+                on the left before trusting results.
               </span>
             </div>
           )}

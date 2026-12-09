@@ -34,6 +34,14 @@ function atTime(value: string | null | undefined): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
+function ownerLabel(task: TaskRecord): string {
+  if (task.worker === "billing" || task.route === "billing_worker") return "Billing";
+  if (task.worker === "technical" || task.route === "technical_worker") return "Technical";
+  if (task.route === "clarify") return "Clarification";
+  if (task.route === "respond") return "Direct answer";
+  return task.worker ? task.worker.replace(/_/g, " ") : (task.route ?? "").replace(/_/g, " ");
+}
+
 function decisionTitle(approval: Approval): string {
   const verdict = approval.status === "approved" ? "Approved" : "Rejected";
   const action = approval.action_type.replace(/_/g, " ");
@@ -244,7 +252,7 @@ export default function Activity({
                 </span>
                 <span className="muted small activity-meta">
                   {item.kind === "request"
-                    ? [item.task.user_id, item.task.route?.replace(/_/g, " "), item.task.worker?.replace(/_/g, " ").replace(/worker/i, "agent")]
+                    ? [item.task.user_id, ownerLabel(item.task)]
                         .filter(Boolean)
                         .join(" · ")
                     : [
