@@ -154,7 +154,6 @@ export default function Activity({
               item.task.task_id,
               item.task.status,
               item.task.route,
-              item.task.worker,
             ]
           : [
               item.approval.reason,
