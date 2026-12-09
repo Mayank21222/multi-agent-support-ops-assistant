@@ -633,6 +633,8 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
   - The approval-count badge and the filter trigger now include their visible
     text in their accessible names (screen-reader-only words instead of
     conflicting `aria-label`s).
+  - A cold production run caught the loading skeletons using `aria-label` on a
+    plain `div`; they are now `role="status"` with screen-reader text.
 - **Keyboard paths verified:** Arrow keys move between tabs and focus, Enter
   toggles Details, Enter/Escape control the filter menu, every tab has a name.
 - **CI actions upgraded** to `checkout@v7`, `setup-node@v7`, `setup-python@v7`,

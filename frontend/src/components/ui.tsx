@@ -267,7 +267,8 @@ export function Skeleton({ width = "100%", height = 12 }: { width?: string; heig
 /** Placeholder rows that keep the layout stable while a list loads. */
 export function ListSkeleton({ rows = 4 }: { rows?: number }) {
   return (
-    <div className="skeleton-list" aria-busy="true" aria-label="Loading">
+    <div className="skeleton-list" role="status" aria-busy="true">
+      <span className="sr-only">Loading…</span>
       {Array.from({ length: rows }).map((_, index) => (
         <div className="skeleton-row" key={index}>
           <Skeleton width="86px" height={20} />
@@ -282,7 +283,8 @@ export function ListSkeleton({ rows = 4 }: { rows?: number }) {
 /** Placeholder for a table body while the first request is in flight. */
 export function TableSkeleton({ rows = 4, columns = 5 }: { rows?: number; columns?: number }) {
   return (
-    <div className="skeleton-table" aria-busy="true" aria-label="Loading">
+    <div className="skeleton-table" role="status" aria-busy="true">
+      <span className="sr-only">Loading…</span>
       {Array.from({ length: rows }).map((_, rowIndex) => (
         <div className="skeleton-trow" key={rowIndex}>
           {Array.from({ length: columns }).map((__, columnIndex) => (
