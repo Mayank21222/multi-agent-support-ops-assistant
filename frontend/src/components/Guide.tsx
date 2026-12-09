@@ -148,6 +148,11 @@ const LIMITS = [
     handling:
       "The conversation stays on screen until you reload or choose New session, and the host may reset its records. Save anything you need before leaving.",
   },
+  {
+    limit: "Hosted demo keeps records on one instance",
+    handling:
+      "On the hosted demo, saved requests and approvals live on whichever server instance handled them and may disappear after a restart. For a durable copy, run the app locally with the Postgres override or set SHARED_DATABASE_URL.",
+  },
 ];
 
 const SCENARIOS = [

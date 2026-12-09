@@ -505,19 +505,6 @@ function Console() {
             </div>
           )}
 
-          {health?.serverless && !health?.shared_store && (
-            <div className="banner" role="status">
-              <span>
-                <strong>Instance-local storage.</strong> This deployment keeps tasks, approvals
-                and checkpoints on this serverless instance only; a cold start or a
-                different instance will not see them. For durability, run the local
-                Postgres override (
-                <code>docker compose -f docker-compose.yml -f docker-compose.shared.yml up</code>)
-                or set <code>SHARED_DATABASE_URL</code>.
-              </span>
-            </div>
-          )}
-
           {confirmNewSession && (
             <div className="banner banner-warn confirm-clear" role="alert">
               <IconAlert size={16} />

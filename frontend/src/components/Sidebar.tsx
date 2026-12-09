@@ -134,6 +134,15 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
                 <dd>{health.database ? "available" : "unavailable"}</dd>
               </div>
               <div>
+                <dt>Storage</dt>
+                <dd>
+                  {health.shared_store ? "shared" : "this device only"}
+                  {!health.shared_store && (
+                    <span className="muted small"> · resets on restart</span>
+                  )}
+                </dd>
+              </div>
+              <div>
                 <dt>Work in progress</dt>
                 <dd>
                   {health.queue_pending} waiting
