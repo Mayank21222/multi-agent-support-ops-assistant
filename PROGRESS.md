@@ -638,6 +638,10 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
 - **CI actions upgraded** to `checkout@v7`, `setup-node@v7`, `setup-python@v7`,
   removing the Node 20 deprecation warnings. The accessibility audit runs in
   the same Chrome job after the smoke test.
+- **Approvals list fallback:** if the pending-list call fails (cold instance,
+  timeout), the Approvals tab now shows the approvals the conversation already
+  holds instead of only an error. Verified against production after a cold
+  start.
 - **Serverless gaps left as code-only:** a decision that lands on an instance
   without the approval row replays from the signed token; the badge and list
   fall back to conversation state. A `409` deliberately does not replay, since

@@ -67,6 +67,10 @@ export default function Approvals({
       setError(null);
     } catch (err) {
       setError((err as Error).message);
+      // Even when the list endpoint is unreachable, keep showing approvals
+      // this browser already knows about. A cold serverless instance can fail
+      // or time out while the conversation is still perfectly valid.
+      if (knownRef.current.length > 0) setPending(knownRef.current);
     } finally {
       setLoading(false);
     }

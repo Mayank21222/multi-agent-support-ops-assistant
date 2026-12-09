@@ -146,7 +146,15 @@ async function waitFor(expression, label, timeout = 45000) {
     }
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
-  check(false, label);
+  let snapshot = "";
+  try {
+    snapshot = await evaluate(
+      "JSON.stringify({ tab: document.querySelector('[role=tab][aria-selected=true]')?.textContent?.trim(), text: document.body.innerText.slice(0, 400) })",
+    );
+  } catch {
+    /* page may be gone */
+  }
+  check(false, label + (snapshot ? ` — ${snapshot}` : ""));
   throw new Error(`Timed out: ${label}`);
 }
 
