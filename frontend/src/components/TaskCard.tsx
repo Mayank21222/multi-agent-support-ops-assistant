@@ -13,10 +13,6 @@ import {
   timestamp,
 } from "./ui";
 
-function Json({ value }: { value: unknown }) {
-  return <pre className="json">{JSON.stringify(value, null, 2)}</pre>;
-}
-
 function msBetween(from: unknown, to: unknown): number | undefined {
   if (typeof from !== "string" || typeof to !== "string") return undefined;
   const start = new Date(from).getTime();
@@ -53,8 +49,6 @@ export default function TaskCard({ task, onUpdate }: {
   const [error, setError] = useState<string | null>(null);
   const [answer, setAnswer] = useState("");
   const [continuing, setContinuing] = useState(false);
-  const [history, setHistory] = useState<Record<string, unknown> | null>(null);
-  const [historyBusy, setHistoryBusy] = useState(false);
 
   const approval = task.approval;
   const needsApproval = approval?.status === "pending";
@@ -164,25 +158,6 @@ export default function TaskCard({ task, onUpdate }: {
       setError((err as Error).message);
     } finally {
       setContinuing(false);
-    }
-  }
-
-  async function loadHistory() {
-    if (history) {
-      setHistory(null);
-      return;
-    }
-    setHistoryBusy(true);
-    try {
-      setHistory(await api<Record<string, unknown>>(`/tasks/${task.task_id}/history`));
-    } catch (err) {
-      setError(
-        err instanceof ApiError && err.status === 404
-          ? "Detailed event history is not available for this earlier session. The conversation and decision are still valid."
-          : (err as Error).message,
-      );
-    } finally {
-      setHistoryBusy(false);
     }
   }
 
@@ -353,39 +328,6 @@ export default function TaskCard({ task, onUpdate }: {
             </section>
           )}
 
-          <details className="dev-details">
-            <summary>Developer details</summary>
-            <p className="muted small">
-              Raw agent output, the memory facts this task used, and the persisted event history.
-            </p>
-            <h4>Agent results</h4>
-            {task.worker_results.length > 0 ? (
-              <Json value={task.worker_results} />
-            ) : (
-              <p className="muted small">No agent output recorded.</p>
-            )}
-            <h4>Memory used</h4>
-            {task.memory_used.length > 0 ? (
-              <Json value={task.memory_used} />
-            ) : (
-              <p className="muted small">No saved facts were needed.</p>
-            )}
-            <div className="form-actions">
-              <button
-                className="btn btn-quiet"
-                onClick={() => void loadHistory()}
-                disabled={historyBusy}
-                aria-expanded={Boolean(history)}
-              >
-                {historyBusy
-                  ? "Loading history…"
-                  : history
-                    ? "Hide event history"
-                    : "Load event history"}
-              </button>
-            </div>
-            {history && <Json value={history} />}
-          </details>
         </div>
       </details>
     </div>
