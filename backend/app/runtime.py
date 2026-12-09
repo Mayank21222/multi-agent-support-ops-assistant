@@ -631,7 +631,7 @@ class Runtime:
                     "system",
                     "Approval expired before a reviewer decided.",
                 )
-                raise ConflictError("Approval has expired; nothing was executed.")
+                raise ConflictError("Approval expired; nothing was sent.")
             # Segregation of duties: a requester may not approve their own
             # refund, even when a single shared reviewer key is in use. This
             # closes the most common single-reviewer abuse path without a full
@@ -716,7 +716,7 @@ class Runtime:
             raise ConflictError("The approval token is invalid or has been edited.")
         expires_at = str(payload.get("expires_at") or "")
         if expires_at and is_past(expires_at):
-            raise ConflictError("Approval has expired; nothing was executed.")
+            raise ConflictError("Approval expired; nothing was sent.")
         task_id = str(payload.get("task_id") or "")
         user_id = str(payload.get("user_id") or "")
         case_id = str(payload.get("case_id") or "")
@@ -936,22 +936,22 @@ class Runtime:
                     )
                 except ToolError as exc:
                     self.db.add_event(task_id, trace_id, "approval_resume_failed", {"approval_id": approval_id, "error": exc.code})
-                    self.db.upsert_task(task_id=task_id, status=TaskStatus.FAILED.value, final_response=f"Refund could not be executed: {exc.message}")
+                    self.db.upsert_task(task_id=task_id, status=TaskStatus.FAILED.value, final_response=f"Refund could not be sent: {exc.message}")
                     raise RuntimeWorkflowError(exc.message) from exc
                 self.db.add_case_note(
                     resolved_case_id,
                     user_id,
                     task_id,
-                    f"Human-approved refund ₹{proposal.amount_inr:.2f} on {proposal.invoice_id} executed.",
+                    f"Approved refund ₹{proposal.amount_inr:.2f} on {proposal.invoice_id} sent.",
                 )
                 proposal.status = "executed"
                 proposal.refund_id = execution["confirmation_id"]
                 final_response = (
-                    f"Human-approved refund of ₹{proposal.amount_inr:.2f} for invoice "
-                    f"{proposal.invoice_id} was executed in the synthetic sandbox."
+                    f"The approved refund of ₹{proposal.amount_inr:.2f} for invoice "
+                    f"{proposal.invoice_id} was sent in the practice environment."
                 )
             else:
-                final_response = "Refund was already executed for this task."
+                final_response = "This refund was already sent for this request."
             self.db.upsert_task(
                 task_id=task_id,
                 status=TaskStatus.COMPLETED.value,
@@ -960,7 +960,7 @@ class Runtime:
                 clarification_question=None,
             )
         else:
-            final_response = f"The refund of ₹{proposal.amount_inr:.2f} for invoice {proposal.invoice_id} was rejected by a human reviewer. No refund was executed."
+            final_response = f"The refund of ₹{proposal.amount_inr:.2f} for invoice {proposal.invoice_id} was declined by a reviewer. No refund was sent."
             self.db.upsert_task(
                 task_id=task_id,
                 status=TaskStatus.REJECTED.value,
@@ -1020,8 +1020,8 @@ class Runtime:
             task_id=task.task_id,
             status=TaskStatus.COMPLETED.value,
             final_response=(
-                f"Human-approved refund of ₹{proposal.amount_inr:.2f} for invoice "
-                f"{proposal.invoice_id} was executed during reconciliation."
+                f"The approved refund of ₹{proposal.amount_inr:.2f} for invoice "
+                f"{proposal.invoice_id} was sent while restoring this request."
             ),
             pending_approval_id=None,
             worker="billing",

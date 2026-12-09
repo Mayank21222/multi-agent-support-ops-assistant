@@ -253,6 +253,7 @@ export default function TaskCard({ task, onUpdate }: {
 
         <div className="task-details-body">
           <div className="task-top">
+            <span className="muted small">Request ID</span>
             <code className="task-id">{task.task_id}</code>
             <CopyButton value={task.task_id} label="Copy request ID" />
             <span className="muted small">

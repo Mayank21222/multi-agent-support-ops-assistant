@@ -54,7 +54,8 @@ def test_rejection_never_executes_refund(runtime):
     assert rejected.status.value == "rejected"
     assert rejected.approval.status is ApprovalStatus.REJECTED
     assert runtime.db.list_refunds("cust_001") == []
-    assert "No refund was executed" in rejected.final_response or "rejected" in rejected.final_response.lower()
+    assert "No refund was sent" in rejected.final_response
+    assert "declined" in rejected.final_response.lower()
 
 
 def test_double_decision_is_a_conflict(runtime):
