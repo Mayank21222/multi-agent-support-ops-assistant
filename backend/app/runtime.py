@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
 import secrets
 import sqlite3
@@ -509,9 +511,16 @@ class Runtime:
 
         ``APPROVAL_TOKEN_SECRET`` is the intended setting for a real
         deployment: it survives restarts and works across replicas. A configured
-        API key is a reasonable fallback. With neither, a random per-process key
-        still permits an in-instance retry but deliberately cannot be guessed
-        from the public source.
+        API key is a reasonable fallback.
+
+        A serverless deployment usually has neither. Each function instance has
+        its own ``/tmp`` database, so a random value persisted there is *not*
+        shared and a token signed by one instance is rejected by the next. When
+        a Gemini key is configured (already required for the hosted demo), a
+        domain-separated HMAC of that key is used instead: stable across every
+        instance without introducing another required secret. Only a local,
+        single-process deployment with no shared key at all falls back to the
+        per-process value.
         """
         if self.settings.approval_token_secret.strip():
             return self.settings.approval_token_secret.strip()
@@ -520,10 +529,16 @@ class Runtime:
         first = (self.settings.api_keys or "").split(",")[0].split(":")[0].strip()
         if first:
             return first
-        # No configured secret: prefer a value persisted in this DB so tokens
-        # survive a process restart against the same database, otherwise fall
-        # back to the process-global secret (shared by instances in one process,
-        # e.g. tests) and persist it for next time.
+        gemini_key = self.settings.gemini_api_key.strip()
+        if gemini_key:
+            return hmac.new(
+                gemini_key.encode("utf-8"),
+                b"support-ops.approval-token.v1",
+                hashlib.sha256,
+            ).hexdigest()
+        # No configured shared secret: a value persisted in this DB lets tokens
+        # survive a process restart against the same database; otherwise use the
+        # process-global value (shared by tests in one process) and persist it.
         stored = self.db.get_meta("approval_secret")
         if stored:
             return stored

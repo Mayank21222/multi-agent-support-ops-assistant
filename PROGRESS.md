@@ -582,7 +582,7 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
   to two lines; the failed-refresh case no longer claims an "updated" time, and
   the mobile header hides that timestamp; Guide copy no longer promises reload
   restoration.
-- Verified: `pytest` (93 passed, 2 skipped), ruff clean, `npm run build`
+- Verified: `pytest` (94 passed, 2 skipped), ruff clean, `npm run build`
   (tsc + Vite), and CDP screenshots at 1440px and a true 390px viewport for
   Guide, New request, Approvals and Activity in light and dark themes. No
   horizontal overflow (`doc=390`, `inner=390`) and no runtime exceptions.
@@ -593,9 +593,14 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
   falls back to pending approvals held in the open conversation when the server
   instance returns an empty list, so a decision never looks lost. The Approvals
   tab already merged those rows, and a 404 decision still replays the signed
-  approval token. `Idempotency-Key` and approvals created on an instance this
-  browser has never seen remain limited by the ephemeral `/tmp` store; the
-  durable path is Docker/Render with a persistent database.
+  approval token. A real bug surfaced on the deployed smoke test: the fallback
+  token key was persisted per instance in `/tmp`, so a replay on a different
+  instance returned 409 “token invalid”. The fallback is now a domain-separated
+  HMAC of the Gemini key (shared by every instance, still secret), with
+  `APPROVAL_TOKEN_SECRET`/API keys taking precedence; a regression test covers
+  two runtimes with separate databases. `Idempotency-Key` and approvals created
+  on an instance this browser has never seen remain limited by the ephemeral
+  `/tmp` store; the durable path is Docker/Render with a persistent database.
 - **Browser smoke test.** Added `frontend/scripts/smoke.mjs`, a dependency-free
   Chrome DevTools Protocol test that checks the four tabs, a completed refund,
   the plain-language history, an approval rejection, mobile overflow and
@@ -605,5 +610,6 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
 - **Accessibility:** icon-only mobile navigation now keeps an accessible name
   via `aria-label`; the history heading no longer skips a level; success notices
   announce politely with `role="status"`.
-- Verified: `npm run smoke` (17/17 checks), `pytest` (93 passed, 2 skipped),
-  ruff, `npm run build`, and a deployed Chrome run at 1440px and 390px.
+- Verified: `npm run smoke` (17/17 checks) locally and against the live
+  deployment, `pytest` (94 passed, 2 skipped), ruff, `npm run build`, and a
+  deployed Chrome run at 1440px and 390px.

@@ -205,7 +205,7 @@ the graph small makes routing accuracy, state, and failure modes testable.
 - Optional ChromaDB memory adapter (disabled by default).
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 95 pytest tests (93 passed, 2 skipped) covering approval safety and expiry,
+- 96 pytest tests (94 passed, 2 skipped) covering approval safety and expiry,
   approval/refund concurrency, memory isolation and pruning, queue leases and
   semantics, routing, guardrails, tools, API contracts, API-key roles, Gemini
   parsing, and the evaluation itself.
@@ -285,7 +285,7 @@ explains the durable variants (Docker, Render, persistent disk/Postgres).
 .venv/bin/python -m pytest
 ```
 
-Expected: `93 passed, 2 skipped`. The suite uses temporary databases and does not touch
+Expected: `94 passed, 2 skipped`. The suite uses temporary databases and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
 or network access is required. `.github/workflows/ci.yml` runs the backend
 correctness lint (ruff `E9`/`F`), pytest, the console type-check/build, and a
@@ -628,7 +628,7 @@ backend/
   data/
     synthetic/support_data.json
     evaluation/support_tasks.jsonl
-  tests/                95 pytest tests (93 passed, 2 skipped)
+  tests/                96 pytest tests (94 passed, 2 skipped)
   index.py              Vercel Python entry point (FastAPI as a service)
   Dockerfile            backend image
   requirements.txt      Python runtime dependencies (Vercel and Docker)
@@ -694,9 +694,13 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
   visible part: the approval badge falls back to pending approvals held in the
   open conversation, the Approvals tab merges those rows, and a decision on
   another instance replays the signed approval token instead of failing with a
-  404. It still cannot show server records created on a different instance. Use
-  the Docker or Render deployment with a persistent disk/database for durable
-  idempotency and shared approvals.
+  404. The token key is derived from the Gemini key when no explicit
+  `APPROVAL_TOKEN_SECRET` is set, because a secret persisted in each instance's
+  `/tmp` database cannot be shared (the previous behaviour broke replay on a
+  fresh instance). It still cannot show server records created on a different
+  instance that this browser has never seen. Use the Docker or Render
+  deployment with a persistent disk/database for durable idempotency and shared
+  approvals.
 - Gemini free-tier quota and model availability can change; `auto` falls back
   loudly when a call fails. Full evaluations should set
   `GEMINI_MIN_INTERVAL_SECONDS=6` to avoid HTTP 429s.
@@ -727,7 +731,7 @@ CI model run with variance across seeds/temperatures.
 
 - Built a LangGraph supervisor with billing and technical workers, SQLite
   checkpointing, structured routing validation, and a real `interrupt()` /
-  resume approval flow; added 95 pytest tests covering approval bypass,
+  resume approval flow; added 96 pytest tests covering approval bypass,
   approval resume and expiry, refund concurrency, memory isolation and pruning,
   queue leases and retries, API contracts, and API-key roles.
 - Implemented a durable SQLite job queue with idempotency keys, exponential
