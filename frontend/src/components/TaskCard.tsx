@@ -13,14 +13,6 @@ import {
   timestamp,
 } from "./ui";
 
-function msBetween(from: unknown, to: unknown): number | undefined {
-  if (typeof from !== "string" || typeof to !== "string") return undefined;
-  const start = new Date(from).getTime();
-  const end = new Date(to).getTime();
-  if (Number.isNaN(start) || Number.isNaN(end)) return undefined;
-  return Math.max(0, end - start);
-}
-
 function pretty(value: string | null | undefined): string {
   if (!value) return "—";
   const words = value.replace(/_/g, " ");
@@ -34,17 +26,6 @@ function ownerLabel(task: TaskView): string {
   if (task.route === "clarify") return "Clarification";
   if (task.route === "respond") return "Direct answer";
   return pretty(task.worker || task.route);
-}
-
-/** Execution-log entries carry free-form `data`; summarise the scalar keys. */
-function summarize(data: unknown): string {
-  if (!data || typeof data !== "object") return "";
-  const parts = Object.entries(data as Record<string, unknown>)
-    .filter(([, value]) => ["string", "number", "boolean"].includes(typeof value))
-    .map(([key, value]) => `${key}: ${String(value)}`);
-  if (parts.length === 0) return "";
-  const text = parts.join(" · ");
-  return text.length > 170 ? `${text.slice(0, 167)}…` : text;
 }
 
 export default function TaskCard({ task, onUpdate }: {
@@ -290,51 +271,6 @@ export default function TaskCard({ task, onUpdate }: {
 
           <Pipeline task={task} />
 
-          {task.execution_log.length > 0 && (
-            <section className="task-log">
-              <h4>Steps taken ({task.execution_log.length})</h4>
-              <p className="muted small log-context">
-                for <code>{task.user_id}</code> · case <code>{task.case_id || "—"}</code> ·
-                assistant <code>{task.provider}</code>
-              </p>
-              <ol className="timeline">
-                {task.execution_log.map((entry, index) => {
-                  const node = String(entry.node ?? entry.actor ?? "system");
-                  const event = String(entry.event ?? entry.action ?? "").replace(/_/g, " ");
-                  const detail =
-                    summarize(entry.data) || (entry.detail ? String(entry.detail) : "");
-                  const when = typeof entry.ts === "string" ? new Date(entry.ts) : null;
-                  const previous = index > 0 ? task.execution_log[index - 1].ts : undefined;
-                  const delta = previous !== undefined ? msBetween(previous, entry.ts) : undefined;
-                  return (
-                    <li key={index}>
-                      <span
-                        className="timeline-step"
-                        title={entry.step !== undefined ? `workflow step ${entry.step}` : undefined}
-                      >
-                        {index + 1}
-                      </span>
-                      <div>
-                        <div className="timeline-line">
-                          <span className="timeline-actor">{node}</span>
-                          {event && <span className="timeline-event">{event}</span>}
-                          {delta !== undefined && delta > 0 && (
-                            <span className="timeline-delta">+{delta} ms</span>
-                          )}
-                          {when && !Number.isNaN(when.getTime()) && (
-                            <time className="timeline-ts" dateTime={entry.ts}>
-                              {when.toLocaleTimeString()}
-                            </time>
-                          )}
-                        </div>
-                        {detail && <span className="timeline-detail">{detail}</span>}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
-            </section>
-          )}
 
         </div>
       </details>
