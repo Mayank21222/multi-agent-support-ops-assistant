@@ -60,6 +60,13 @@ CREATE TABLE IF NOT EXISTS shared_tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_shared_tasks_user
     ON shared_tasks (user_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS shared_rate_limits (
+    bucket TEXT NOT NULL,
+    window_start TIMESTAMPTZ NOT NULL,
+    hits INTEGER NOT NULL,
+    PRIMARY KEY (bucket, window_start)
+);
 """
 
 # Snapshots are a recovery copy, not an audit archive. Keeping a bounded window
@@ -76,6 +83,7 @@ class SharedStore:
         self._schema_ready = False
         self._schema_lock = threading.Lock()
         self._pruned_at = 0.0
+        self._rate_pruned_at = 0.0
 
     def _connect(self):  # type: ignore[no-untyped-def]
         import psycopg
@@ -299,6 +307,38 @@ class SharedStore:
             if snapshot is not None:
                 tasks.append(snapshot["task"])
         return tasks
+
+    def hit_rate_limit(self, bucket: str, *, limit: int) -> bool | None:
+        """Count one request in the current minute.
+
+        Returns ``True`` when the caller is over the shared budget, ``False``
+        when allowed, and ``None`` when Postgres cannot be reached so the caller
+        can fall back to its in-process bucket.
+        """
+        if limit <= 0:
+            return False
+        try:
+            with self._connect() as conn:
+                row = conn.execute(
+                    """
+                    INSERT INTO shared_rate_limits (bucket, window_start, hits)
+                    VALUES (%s, date_trunc('minute', now()), 1)
+                    ON CONFLICT (bucket, window_start) DO UPDATE
+                    SET hits = shared_rate_limits.hits + 1
+                    RETURNING hits
+                    """,
+                    (bucket,),
+                ).fetchone()
+                if time.monotonic() - self._rate_pruned_at > 3600:
+                    conn.execute(
+                        "DELETE FROM shared_rate_limits"
+                        " WHERE window_start < now() - interval '5 minutes'"
+                    )
+                    self._rate_pruned_at = time.monotonic()
+        except Exception as exc:  # noqa: BLE001 - fall back to the local bucket
+            logger.warning("Shared rate-limit update failed: %s", exc)
+            return None
+        return int(row["hits"]) > limit
 
     def delete_task(self, task_id: str) -> None:
         try:

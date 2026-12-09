@@ -23,8 +23,9 @@ HIGH = "Please refund ₹500 for invoice INV-1001 because I was double charged."
 SMALL = "Please refund ₹40 for invoice INV-1002 because I was overcharged."
 
 
-def _settings(tmp_path, name: str) -> Settings:
+def _settings(tmp_path, name: str, *, rate_limit: int = 180) -> Settings:
     return Settings(
+        rate_limit_per_minute=rate_limit,
         database_path=str(tmp_path / f"{name}-api.sqlite"),
         checkpoint_path=str(tmp_path / f"{name}-api-cp.sqlite"),
         reports_path=str(tmp_path / f"{name}-api-reports"),
@@ -43,7 +44,10 @@ def clean_shared():
     import psycopg
 
     with psycopg.connect(URL, autocommit=True) as conn:
-        conn.execute("TRUNCATE shared_approvals, shared_idempotency, shared_tasks")
+        conn.execute(
+            "TRUNCATE shared_approvals, shared_idempotency, shared_tasks,"
+            " shared_rate_limits"
+        )
     yield
 
 
@@ -136,6 +140,20 @@ def test_task_created_on_a_is_readable_on_b(apps):
     assert "task_finished" in {
         item["event"] for item in history.json()["events"]
     }
+
+
+def test_rate_limit_is_global_across_instances(tmp_path):
+    with (
+        TestClient(create_app(_settings(tmp_path, "a", rate_limit=2))) as first,
+        TestClient(create_app(_settings(tmp_path, "b", rate_limit=2))) as second,
+    ):
+        assert first.get("/health").status_code == 200
+        assert first.get("/health").status_code == 200
+        # A third request on the sibling must see the shared budget, not a
+        # fresh per-process bucket.
+        response = second.get("/health")
+        assert response.status_code == 429
+        assert response.headers["retry-after"] == "60"
 
 
 def test_expired_approval_is_not_listed_anywhere(apps):

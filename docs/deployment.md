@@ -119,7 +119,11 @@ container) to remove the most visible cross-instance gaps:
   execution events is mirrored after each run, so `GET /tasks/{id}`,
   `GET /tasks`, and `GET /tasks/{id}/history` work on an instance that never saw
   the task. The history response is marked `"source": "shared_snapshot"`; case
-  notes and refund rows are not part of the snapshot.
+  notes and refund rows are not part of the snapshot;
+- the per-client rate-limit counter is shared, so replicas enforce one
+  `RATE_LIMIT_PER_MINUTE` budget. This costs one Postgres write per request; if
+  Postgres is unreachable the in-process bucket is used instead, so the limit
+  never fails open because the ledger blipped.
 
 Install the extra and add the variable in Vercel:
 

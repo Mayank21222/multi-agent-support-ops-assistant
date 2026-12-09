@@ -4,7 +4,7 @@
 [![Live demo](https://img.shields.io/badge/demo-live-16a34a)](https://support-ops-assistant.vercel.app)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab)](https://www.python.org/downloads/)
 [![Node 22](https://img.shields.io/badge/node-22-339933)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/tests-110%20passed%20%C2%B7%202%20skipped-16a34a)](#tests)
+[![Tests](https://img.shields.io/badge/tests-112%20passed%20%C2%B7%202%20skipped-16a34a)](#tests)
 
 A production-style project that shows the parts of an agent system that are easy to
 skip: **human approval for risky actions, durable state, memory scoping,
@@ -135,7 +135,7 @@ cannot bypass this by putting "approved" in the prompt.
 | Max workflow steps | Configurable (`MAX_WORKFLOW_STEPS`, default 8). On exhaustion the task ends `max_steps_exceeded` without claiming success. |
 | Max clarifications | Configurable (`MAX_CLARIFICATIONS`, default 2). A further ambiguity fails safely. |
 | Input validation | Pydantic: user id pattern, non-blank message, `MAX_REQUEST_CHARS` (4,000) and `MAX_REQUEST_BYTES` (1 MB) caps. |
-| Request limits | Per-process token bucket (`RATE_LIMIT_PER_MINUTE`, default 180); a multi-replica deployment must also limit at the edge. |
+| Request limits | Token bucket (`RATE_LIMIT_PER_MINUTE`, default 180). With `SHARED_DATABASE_URL` the counter is global across instances; otherwise it is per process, so a multi-replica deployment should still limit at the edge. |
 | Idempotent task creation | `Idempotency-Key` header (or body `idempotency_key`, or `thread_id`); a duplicate returns the original task, including under concurrent submissions. |
 | Structured outputs | `RoutingDecision`, `RefundIntent`, `IssueIntent`, `WorkerResult`; invalid JSON triggers one bounded retry, then a deterministic fallback or a safe failure. |
 | Refund policy | Enforced only in trusted Python, never from model output. Invoice must be paid/partially refunded and inside the `REFUND_WINDOW_DAYS` window (default 365). |
@@ -211,11 +211,11 @@ the graph small makes routing accuracy, state, and failure modes testable.
 - Optional ChromaDB memory adapter (disabled by default).
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 110 pytest tests (94 passed, 18 skipped without a shared database) covering
+- 112 pytest tests (94 passed, 20 skipped without a shared database) covering
   approval safety and expiry, approval/refund concurrency, cross-instance task
   reads, memory isolation and pruning, queue leases and semantics, routing,
-  guardrails, tools, API contracts, API-key roles, Gemini parsing, and the
-  evaluation itself.
+  guardrails, tools, API contracts, shared rate limiting, API-key roles, Gemini
+  parsing, and the evaluation itself.
 - Docker Compose for API + static console, with an optional local Ollama service.
 - No paid APIs. Gemini free tier, local Ollama, or the deterministic baseline.
 
@@ -298,7 +298,10 @@ things shared by every instance:
   original task instead of executing a refund twice;
 - a read-only task snapshot (30-day retention) with the task, approval and
   execution events, so `GET /tasks/{id}`, the task list and the history view
-  still work for a task created on a gone instance.
+  still work for a task created on a gone instance;
+- the per-client rate-limit counter, so replicas share one budget instead of
+  each granting a fresh one per minute (the local bucket remains the fallback
+  if Postgres is unreachable).
 
 ```bash
 pip install -e "./backend[shared]"
@@ -321,9 +324,9 @@ not just the last completed one.
 .venv/bin/python -m pytest
 ```
 
-Expected: `94 passed, 18 skipped` without a shared database. Set
-`TEST_SHARED_DATABASE_URL` to a Postgres URL to add 16 real integration tests
-(runtime and HTTP; `110 passed, 2 skipped`). The suite uses temporary databases
+Expected: `94 passed, 20 skipped` without a shared database. Set
+`TEST_SHARED_DATABASE_URL` to a Postgres URL to add 18 real integration tests
+(runtime and HTTP; `112 passed, 2 skipped`). The suite uses temporary databases
 and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
 or network access is required. `.github/workflows/ci.yml` runs the backend
@@ -744,8 +747,11 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
 - The React console has no authentication of its own. `VITE_API_KEY` embeds one
   key in the static bundle, so a public deployment should serve the console
   behind your own auth proxy rather than relying on that key for real data.
-- Rate limiting is an in-process token bucket. Multiple replicas each enforce
-  their own budget; add an edge/gateway limit for a real deployment.
+- Rate limiting is a token bucket. It is shared across instances only when
+  `SHARED_DATABASE_URL` is configured (one Postgres write per request); without
+  it each replica enforces its own budget, so add an edge/gateway limit for a
+  real deployment. If Postgres is unreachable the local bucket takes over
+  rather than failing open.
 - The queue's automatic in-process worker is disabled in tests to keep timing
   deterministic; API/UI jobs are processed by `/jobs/run-due` or the worker
   thread.

@@ -754,3 +754,19 @@ without an external account, and finish the manual accessibility follow-up.
   and every intermediate step need the persistent-volume deployment.
 - Verified: `110 passed, 2 skipped` with real Postgres, `94 passed, 18 skipped`
   with SQLite only, ruff and compileall clean, and the Docker restart run above.
+
+## 2026-12-09 — Milestone 29: one rate-limit budget across replicas
+
+- **The per-process limiter is now global when shared mode is on.** Added a
+  `shared_rate_limits` table with an atomic per-minute upsert keyed by client.
+  The middleware asks the shared ledger first and only falls back to the
+  in-process deque when Postgres cannot be reached, so a database blip makes the
+  limit weaker, never absent. Old windows are pruned hourly.
+- **Verified across two apps.** One runtime test checks the counter is shared and
+  per-client, and one HTTP test sends two requests to app A and the third to
+  app B, expecting `429` with `Retry-After: 60`. Both use a real Postgres; the
+  in-process path is unchanged when no shared URL is set.
+- Docs (`README.md`, `docs/deployment.md`) now state the shared-budget
+  behaviour, its one-write-per-request cost, and the fallback.
+- Verified: `112 passed, 2 skipped` with real Postgres, `94 passed, 20 skipped`
+  with SQLite only, ruff clean.

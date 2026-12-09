@@ -36,7 +36,10 @@ def _connect():
 def clean_shared():
     SharedStore(URL)._connect().close()  # create the tables if needed
     with _connect() as conn:
-        conn.execute("TRUNCATE shared_approvals, shared_idempotency, shared_tasks")
+        conn.execute(
+            "TRUNCATE shared_approvals, shared_idempotency, shared_tasks,"
+            " shared_rate_limits"
+        )
     yield
 
 
@@ -136,6 +139,16 @@ def test_stale_claim_can_be_taken_over(runtimes):
 def test_shared_flag_is_reported_in_health(runtimes):
     first, _ = runtimes
     assert first.health()["shared_store"] is True
+
+
+def test_rate_limit_counter_is_shared(runtimes):
+    first, second = runtimes
+    assert first.shared.hit_rate_limit("203.0.113.9", limit=2) is False
+    assert first.shared.hit_rate_limit("203.0.113.9", limit=2) is False
+    # The sibling sees the same counter, so the combined third call is over.
+    assert second.shared.hit_rate_limit("203.0.113.9", limit=2) is True
+    # Another client keeps its own budget.
+    assert second.shared.hit_rate_limit("203.0.113.10", limit=2) is False
 
 
 def test_task_snapshot_is_readable_on_another_instance(runtimes):

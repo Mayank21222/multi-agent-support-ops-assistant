@@ -196,7 +196,17 @@ def create_app(
                 return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length."})
 
         client = request.client.host if request.client else "anonymous"
-        if _rate_limited(client):
+        # With a shared ledger configured the budget is global. If Postgres is
+        # unreachable, fall back to the local bucket rather than failing open.
+        shared = getattr(getattr(request.app.state, "runtime", None), "shared", None)
+        verdict = (
+            shared.hit_rate_limit(client, limit=int(_settings.rate_limit_per_minute))
+            if shared is not None
+            else None
+        )
+        if verdict is None:
+            verdict = _rate_limited(client)
+        if verdict:
             return JSONResponse(
                 status_code=429,
                 content={"detail": "Too many requests; retry shortly."},
