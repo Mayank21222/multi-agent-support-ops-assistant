@@ -92,7 +92,6 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
               aria-controls={`panel-${item.id}`}
               tabIndex={active ? 0 : -1}
               className={`nav-item ${active ? "nav-item-active" : ""}`}
-              title={item.label}
               onClick={() => onSelect(item.id)}
               onKeyDown={(event) => onKeyDown(event, index)}
             >

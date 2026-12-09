@@ -680,6 +680,14 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
 - **Screenshots.** Captured and inspected 11 states: completed refund with
   history, pending approval, Approvals, Activity, Guide light/dark on desktop,
   and New request/Approvals/Activity/Guide at 390px in both themes.
+- **Virtual screen-reader pass.** Traversed all four tabs with Guidepup's
+  virtual screen reader and captured the spoken phrases. It read the nav,
+  headings, approval amount, Approve/Reject controls and history correctly. It
+  found that each nav tab's `title` repeated its name after the visible badge;
+  removed the redundant title. A real VoiceOver/NVDA listening pass is still
+  manual.
+- **Live shared ledger declined.** No external database account was created, per
+  the user's instruction. Production remains SQLite-only (`shared_store: false`).
 - **README badges** for CI, live demo, Python 3.12, Node 22 and the test count.
 - **Screen-reader structure.** Every tab/theme state is checked for unnamed
   interactive controls, and headings must start at h1 with no level skipped.

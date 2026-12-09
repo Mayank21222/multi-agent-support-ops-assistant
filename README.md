@@ -356,7 +356,9 @@ SMOKE_BASE=https://support-ops-assistant.vercel.app npm run a11y --prefix fronte
 ```
 
 This is an automated proxy for a screen-reader pass, not a substitute for
-testing with VoiceOver/NVDA.
+testing with VoiceOver/NVDA. A separate virtual-screen-reader traversal of all
+four tabs was used to check the spoken order and names; it found and fixed a
+duplicated tab announcement. A real listening pass is still a manual step.
 
 ### Docker
 
