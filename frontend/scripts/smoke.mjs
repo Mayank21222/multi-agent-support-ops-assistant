@@ -14,6 +14,7 @@
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -34,21 +35,47 @@ if (!CHROME) {
 }
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "support-ops-smoke-"));
+
+/** Pick a free local port; a fixed port collides on busy runners. */
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+const cdpPort = await freePort();
+const chromeLog = [];
 const chrome = spawn(
   CHROME,
   [
     "--headless=new",
-    "--remote-debugging-port=0",
+    `--remote-debugging-port=${cdpPort}`,
     `--user-data-dir=${profile}`,
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-gpu",
     "--disable-dev-shm-usage",
+    "--disable-setuid-sandbox",
     "--no-sandbox",
     "about:blank",
   ],
-  { stdio: "ignore" },
+  { stdio: ["ignore", "ignore", "pipe"] },
 );
+chrome.stderr.on("data", (chunk) => {
+  chromeLog.push(chunk.toString());
+  if (chromeLog.length > 20) chromeLog.shift();
+});
+chrome.on("exit", (code) => {
+  if (code !== 0 && code !== null) {
+    console.error(`Chrome exited with ${code}: ${chromeLog.join("").slice(-2000)}`);
+  }
+});
 
 const failures = [];
 let ws;
@@ -64,16 +91,19 @@ function check(condition, message) {
   console.error(`  FAIL ${message}`);
 }
 
-async function findPort() {
-  const file = path.join(profile, "DevToolsActivePort");
-  for (let i = 0; i < 150; i += 1) {
-    if (fs.existsSync(file)) {
-      const [port] = fs.readFileSync(file, "utf8").split("\n");
-      if (port) return Number(port);
+async function waitForDevTools() {
+  for (let i = 0; i < 200; i += 1) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${cdpPort}/json/version`);
+      if (response.ok) return response.json();
+    } catch {
+      /* not listening yet */
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error("Chrome did not expose a DevTools port");
+  throw new Error(
+    `Chrome did not expose DevTools on port ${cdpPort}: ${chromeLog.join("").slice(-2000)}`,
+  );
 }
 
 let nextId = 1;
@@ -145,8 +175,7 @@ async function openTab(name) {
 }
 
 async function main() {
-  const port = await findPort();
-  const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const version = await waitForDevTools();
   ws = new WebSocket(version.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     ws.onopen = resolve;
