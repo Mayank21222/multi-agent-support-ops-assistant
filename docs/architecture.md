@@ -313,7 +313,8 @@ cannot execute a refund.
   healthy, whether storage is ephemeral, and which evaluation providers can run
   here; unavailable providers are rejected by `/evaluate`, not silently swapped.
 - **Observability:** structured events per task (`task_events`) plus an in-state
-  execution log the console renders step by step.
+  execution log. The raw log stays server-side; the console maps it to a short,
+  plain-language **What happened** history with no internal node or tool names.
 
 ## 12. Low-level design (LLD)
 

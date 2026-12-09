@@ -124,7 +124,7 @@ export default function NewRequest({
           <span className="muted small chat-context-note">
             {userId.trim().length < 3
               ? "Enter a customer ID with at least 3 characters before sending."
-              : "Saved in this browser until you start a new session or reload."}
+              : "Kept on screen until you reload or start a new session."}
           </span>
         </div>
 

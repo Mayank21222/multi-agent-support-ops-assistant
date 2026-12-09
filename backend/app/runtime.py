@@ -948,7 +948,7 @@ class Runtime:
                 proposal.refund_id = execution["confirmation_id"]
                 final_response = (
                     f"The approved refund of ₹{proposal.amount_inr:.2f} for invoice "
-                    f"{proposal.invoice_id} was sent in the practice environment."
+                    f"{proposal.invoice_id} was sent."
                 )
             else:
                 final_response = "This refund was already sent for this request."

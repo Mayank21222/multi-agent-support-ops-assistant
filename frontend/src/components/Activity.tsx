@@ -155,14 +155,15 @@ export default function Activity({
               item.task.request,
               item.task.user_id,
               item.task.task_id,
-              item.task.status,
-              item.task.route,
+              statusLabel(item.task.status),
+              ownerLabel(item.task),
             ]
           : [
               item.approval.reason,
               item.approval.user_id,
+              item.approval.approval_id,
               item.approval.action_type,
-              item.approval.status,
+              statusLabel(item.approval.status),
               item.approval.decision_note,
             ];
       return parts.some((part) => (part ?? "").toString().toLowerCase().includes(needle));

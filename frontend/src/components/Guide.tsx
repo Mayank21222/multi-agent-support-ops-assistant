@@ -55,7 +55,7 @@ const STATS = [
   { value: "7", label: "paid invoices" },
   { value: "3", label: "open support cases" },
   { value: "8", label: "knowledge-base articles" },
-  { value: "₹100", label: "auto-approval limit" },
+  { value: "₹100", label: "refund limit without approval" },
 ];
 
 const FIXED = [
@@ -63,15 +63,15 @@ const FIXED = [
   "7 paid invoices with fixed amounts and descriptions",
   "3 open cases with their earlier troubleshooting notes",
   "8 knowledge-base articles matched by keyword",
-  "The ₹100 auto-approval limit and refund rules",
+  "The ₹100 limit above which a person must approve",
 ];
 
 const CHANGING = [
-  "Refunds sent in the practice environment, with confirmation numbers",
+  "Refunds sent, with confirmation numbers",
   "Approvals you approve or reject, and the reviewer note",
   "New requests and auto-created case IDs",
   "Facts saved with “remember that I prefer email…”",
-  "Your conversation, kept in this browser between reloads",
+  "Your conversation, on screen until you reload or start a new session",
 ];
 
 const INVOICES = [
@@ -136,7 +136,7 @@ const LIMITS = [
   {
     limit:       "Replies are written by AI",
     handling:
-      "Open Details on any reply to see how it was handled before trusting the answer.",
+      "Open Details on any reply for a plain-language history of how it was handled before trusting the answer.",
   },
   {
     limit: "The shared demo has no sign-in",
@@ -146,7 +146,7 @@ const LIMITS = [
   {
     limit: "Hosted demo records can reset",
     handling:
-      "Your conversation is saved in this browser. Reloading the page or choosing New session starts fresh, so save anything you need first.",
+      "The conversation stays on screen until you reload or choose New session, and the host may reset its records. Save anything you need before leaving.",
   },
 ];
 
@@ -213,8 +213,8 @@ export default function Guide() {
         </ol>
         <p className="muted small guide-controls">
           <strong>Refresh</strong> only syncs the tabs with the latest updates · <strong>New session</strong>{" "}
-          clears the saved conversation · reloading the page also starts fresh · sun/moon toggles the
-          theme.
+          clears the conversation on screen · reloading the page also starts fresh · sun/moon toggles
+          the theme.
         </p>
       </Card>
 

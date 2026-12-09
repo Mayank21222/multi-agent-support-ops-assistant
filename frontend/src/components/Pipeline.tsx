@@ -35,9 +35,10 @@ function msBetween(from: unknown, to: unknown): number {
   return Math.max(0, end - start);
 }
 
-function formatMs(ms: number): string {
-  if (ms < 1000) return `${ms} ms`;
-  return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+function formatDuration(ms: number): string {
+  if (ms < 1000) return "under 1s";
+  if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
+  return `${Math.round(ms / 1000)}s`;
 }
 
 function buildStages(task: TaskView): Stage[] {
@@ -106,7 +107,7 @@ export default function Pipeline({ task }: { task: TaskView }) {
   if (stages.length === 0) return null;
 
   return (
-    <section className="pipeline" aria-label="Workflow pipeline">
+    <section className="pipeline" aria-label="How this request was handled">
       <ol className="pipeline-track">
         {stages.map((stage, index) => (
           <li
@@ -118,7 +119,11 @@ export default function Pipeline({ task }: { task: TaskView }) {
           >
             <span className="pipeline-dot" aria-hidden />
             <span className="pipeline-label">{stage.label}</span>
-            {stage.ms > 0 && <span className="pipeline-ms">+{formatMs(stage.ms)}</span>}
+            {stage.ms > 0 && (
+              <span className="pipeline-ms" title="Time spent on this step">
+                {formatDuration(stage.ms)}
+              </span>
+            )}
           </li>
         ))}
       </ol>

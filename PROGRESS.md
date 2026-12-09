@@ -549,3 +549,40 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
   before schema migration.
 - Added `backend/tests/test_hardening.py` (5 tests). Suite now 91 passed, 2 skipped;
   ruff clean; compileall clean.
+
+## 2026-12-09 — Milestone 23: plain-language task history and deeper audit
+
+- **Why the raw log disappeared, and what replaced it.** The task details used
+  to render the raw execution log, which exposed internal node names
+  (`billing_worker`, `validate_result`), tool names and millisecond timings.
+  That log is still recorded for auditing, but the console now maps it to a
+  short **What happened** history: "Message received and checked", "Sent to the
+  billing team", "Prepared a ₹500 refund for review", "Waiting for your
+  approval", "Refund sent", "Reply sent to the customer". Consecutive duplicate
+  steps collapse, and a pending wait always has an explicit last step.
+- **Workflow strip timing** now reads `under 1s` / `1.5s` instead of `+1500 ms`.
+- **Backend copy:** removed the remaining "practice environment" and
+  "automatic refund limit" phrasing from refund summaries, approval reasons and
+  replay responses; the confirmation number is now the only extra line after a
+  successful refund, so the reply no longer repeats itself.
+- **Snapshot restore hardening (real fix):** `import_snapshot` interpolated
+  column names from the uploaded JSON into SQL and counted duplicate rows as
+  inserted. Columns are now validated against `PRAGMA table_info` and quoted,
+  and the restore count uses the cursor's insert count. Two regression tests
+  added, including a hostile key.
+- **Session cleanup:** the console wrote up to 25 tasks to localStorage on every
+  change but never read them (a reload deliberately starts a new session), so
+  the write-only persistence and its restore toast were removed. Copy now says
+  the conversation is kept on screen rather than saved between reloads; the
+  error boundary no longer offers an obsolete "clear saved session" action.
+- **UI/UX from screenshots:** the conversation no longer scrolls inside a small
+  box on phones, so expanded details and history are fully visible; approval
+  metadata wraps cleanly; approval facts use a clearer label; Activity totals
+  are a 2×2 grid on mobile instead of four full-width rows; activity titles wrap
+  to two lines; the failed-refresh case no longer claims an "updated" time, and
+  the mobile header hides that timestamp; Guide copy no longer promises reload
+  restoration.
+- Verified: `pytest` (93 passed, 2 skipped), ruff clean, `npm run build`
+  (tsc + Vite), and CDP screenshots at 1440px and a true 390px viewport for
+  Guide, New request, Approvals and Activity in light and dark themes. No
+  horizontal overflow (`doc=390`, `inner=390`) and no runtime exceptions.

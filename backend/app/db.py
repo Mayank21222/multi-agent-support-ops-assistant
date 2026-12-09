@@ -526,17 +526,29 @@ class Database:
                 }:
                     counts[table] = 0
                     continue
-                cols = [k for k in rows[0].keys()]
+                # Never trust column names from the uploaded JSON: validate
+                # them against the real schema and quote them. Table names are
+                # already restricted by the whitelist above.
+                allowed = {
+                    str(column["name"])
+                    for column in conn.execute(f"PRAGMA table_info({table})").fetchall()
+                }
+                cols = [k for k in rows[0].keys() if isinstance(k, str) and k in allowed]
+                if not cols:
+                    counts[table] = 0
+                    continue
                 placeholders = ", ".join("?" for _ in cols)
-                colnames = ", ".join(cols)
+                colnames = ", ".join(f'"{column}"' for column in cols)
                 inserted = 0
                 for row in rows:
                     try:
-                        conn.execute(
+                        cursor = conn.execute(
                             f"INSERT OR IGNORE INTO {table} ({colnames}) VALUES ({placeholders})",
                             [row.get(c) for c in cols],
                         )
-                        inserted += 1
+                        # INSERT OR IGNORE reports 0 for a duplicate, so the
+                        # restore count reflects rows actually written.
+                        inserted += max(0, cursor.rowcount)
                     except sqlite3.Error:
                         pass
                 counts[table] = inserted

@@ -168,24 +168,30 @@ export default function Approvals({
           return (
             <article key={approval.approval_id} className="approval">
               <header>
-                <div>
+                <div className="approval-head-main">
                   <h3>{money(approval.amount_inr)}</h3>
-                  <span className="muted small">
-                    <code>{approval.approval_id}</code>
-                    <CopyButton value={approval.approval_id} label="Copy approval number" />
-                    requested{" "}
-                    <time
-                      dateTime={approval.requested_at}
-                      title={timestamp(approval.requested_at)}
-                    >
-                      {relativeTime(approval.requested_at)}
-                    </time>
-                  </span>
+                  <div className="approval-meta muted small">
+                    <span className="approval-id">
+                      <code>{approval.approval_id}</code>
+                      <CopyButton value={approval.approval_id} label="Copy approval number" />
+                    </span>
+                    <span>
+                      requested{" "}
+                      <time
+                        dateTime={approval.requested_at}
+                        title={timestamp(approval.requested_at)}
+                      >
+                        {relativeTime(approval.requested_at)}
+                      </time>
+                    </span>
+                  </div>
                 </div>
                 <StatusPill status={approval.status} />
               </header>
 
-              <p>{approval.reason}</p>
+              <p>
+                <strong>Reason:</strong> {approval.reason}
+              </p>
 
               <dl className="approval-facts">
                 <div>
@@ -201,7 +207,7 @@ export default function Approvals({
                   <dd>{money(context.invoice?.amount_inr)}</dd>
                 </div>
                 <div>
-                  <dt>Automatic refund limit</dt>
+                  <dt>Needs approval above</dt>
                   <dd>{money(context.policy_limit_inr)}</dd>
                 </div>
               </dl>

@@ -112,7 +112,7 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
         <div className="health-card">
           <div className="health-card-head">
             <span className={`dot ${health?.status === "ok" ? "dot-ok" : "dot-bad"}`} aria-hidden />
-            <strong>{health ? (health.status === "ok" ? "Running normally" : `Service ${health.status}`) : error ? "Not available" : "Connecting…"}</strong>
+            <strong>{health ? (health.status === "ok" ? "Running normally" : "Needs attention") : error ? "Not available" : "Connecting…"}</strong>
           </div>
           {health && (
             <dl className="facts">

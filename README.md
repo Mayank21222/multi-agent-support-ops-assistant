@@ -189,13 +189,14 @@ the graph small makes routing accuracy, state, and failure modes testable.
 - React + TypeScript reviewer console (Vite) with four sections: **Guide**,
   **New request**, **Approvals** and **Activity**. New request keeps the whole
   conversation — every customer message and assistant reply — in one scrollable
-  box, with a per-reply **Details** toggle for the pipeline, stage timings and
-  step log. Activity is one timeline of every request and approval decision with
-  totals at the top; any row opens that request. One global Refresh syncs every
-  tab and never clears the conversation; the conversation and context are saved
-  in the browser and restored on reload, and **New session** is the only action
-  that clears them. It is a static SPA and a thin HTTP client; no workflow logic
-  is duplicated in the browser. See [`frontend/`](frontend) and
+  box, with a per-reply **Details** toggle for the workflow strip and a
+  plain-language **What happened** history. Activity is one timeline of every
+  request and approval decision with totals at the top; any row opens that
+  request. One global Refresh syncs every tab and never clears the conversation.
+  A browser reload starts a new session, and **New session** clears the
+  conversation and context on screen without deleting server records. It is a
+  static SPA and a thin HTTP client; no workflow logic is duplicated in the
+  browser. See [`frontend/`](frontend) and
   [`docs/deployment.md`](docs/deployment.md).
 - The evaluation runner stays in the backend (`python -m app.evaluation.runner`);
   the console tab was retired for now.
@@ -204,7 +205,7 @@ the graph small makes routing accuracy, state, and failure modes testable.
 - Optional ChromaDB memory adapter (disabled by default).
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 91 pytest tests (91 passed, 2 skipped) covering approval safety and expiry,
+- 95 pytest tests (93 passed, 2 skipped) covering approval safety and expiry,
   approval/refund concurrency, memory isolation and pruning, queue leases and
   semantics, routing, guardrails, tools, API contracts, API-key roles, Gemini
   parsing, and the evaluation itself.
@@ -284,7 +285,7 @@ explains the durable variants (Docker, Render, persistent disk/Postgres).
 .venv/bin/python -m pytest
 ```
 
-Expected: `91 passed, 2 skipped`. The suite uses temporary databases and does not touch
+Expected: `93 passed, 2 skipped`. The suite uses temporary databases and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
 or network access is required. `.github/workflows/ci.yml` runs the backend
 correctness lint (ruff `E9`/`F`), pytest, and the console type-check/build on
@@ -607,13 +608,13 @@ backend/
   data/
     synthetic/support_data.json
     evaluation/support_tasks.jsonl
-  tests/                85 pytest tests (83 passed, 2 skipped)
+  tests/                95 pytest tests (93 passed, 2 skipped)
   index.py              Vercel Python entry point (FastAPI as a service)
   Dockerfile            backend image
   requirements.txt      Python runtime dependencies (Vercel and Docker)
   .env.example          copy to .env here or at the repository root
 frontend/               React + TypeScript console (Vite)
-  src/App.tsx           tab shell, global refresh, session persistence
+  src/App.tsx           tab shell, global refresh, session scope
   src/components/       guide, request, approvals, activity, evaluation
   src/api.ts            fetch client for /api
 vercel.json             two services: Vite console + FastAPI
@@ -700,7 +701,7 @@ CI model run with variance across seeds/temperatures.
 
 - Built a LangGraph supervisor with billing and technical workers, SQLite
   checkpointing, structured routing validation, and a real `interrupt()` /
-  resume approval flow; added 85 pytest tests covering approval bypass,
+  resume approval flow; added 95 pytest tests covering approval bypass,
   approval resume and expiry, refund concurrency, memory isolation and pruning,
   queue leases and retries, API contracts, and API-key roles.
 - Implemented a durable SQLite job queue with idempotency keys, exponential

@@ -269,7 +269,7 @@ class Toolbox:
             if not approval_id:
                 raise ToolError(
                     "approval_required",
-                    "This refund is above the automatic refund limit and needs approval.",
+                    "This refund is above the limit that can be refunded automatically and needs approval.",
                 )
             approval = self.db.get_approval(approval_id)
             if approval is None:

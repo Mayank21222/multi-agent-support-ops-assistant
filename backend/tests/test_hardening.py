@@ -64,6 +64,36 @@ def test_snapshot_round_trip_preserves_data(runtime, tmp_path):
         restored.close()
 
 
+def test_snapshot_restore_ignores_unknown_columns(runtime):
+    view = runtime.run_task(user_id="cust_001", message=HIGH)
+    # A crafted key must not become a SQL identifier or a real column, while
+    # the real columns in the same row still import normally.
+    row = {
+        "key": "restore_probe",
+        "value": "ok",
+        "updated_at": "2026-12-09T00:00:00+00:00",
+        "id) SELECT 1; --": "x",
+        "not_a_real_column": "x",
+    }
+
+    counts = runtime.import_snapshot({"app_meta": [row]})
+
+    assert counts["app_meta"] == 1
+    assert runtime.db.get_meta("restore_probe") == "ok"
+    assert runtime.db.get_task(view.task_id) is not None
+
+
+def test_snapshot_restore_counts_only_inserted_rows(runtime):
+    runtime.run_task(user_id="cust_001", message=HIGH)
+    snapshot = runtime.export_snapshot()
+
+    first = runtime.import_snapshot(snapshot)
+    second = runtime.import_snapshot(snapshot)
+
+    assert first["tasks"] == 0  # nothing new: rows exported from this database
+    assert second["tasks"] == 0
+
+
 def test_db_integrity_check_passes_on_fresh_db(tmp_path):
     from app.config import Settings
     from app.db import Database

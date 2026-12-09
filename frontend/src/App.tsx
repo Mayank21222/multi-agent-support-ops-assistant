@@ -1,7 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { clearSession, saveSession } from "./session";
-import type { StoredSession } from "./session";
+import { clearSession } from "./session";
 import type { Approval, Health, TaskView } from "./types";
 import Sidebar from "./components/Sidebar";
 import { Spinner, relativeTime } from "./components/ui";
@@ -40,7 +39,6 @@ const TAB_IDS = Object.keys(SECTIONS) as Tab[];
 // A full page load (browser refresh) always starts a brand-new session: nothing
 // is restored from a previous visit, so activity, approvals and the conversation
 // are cleared instead of carried over. The in-app Refresh button still syncs.
-const RESTORED: StoredSession | null = null;
 
 /** Retired sections keep their old links working. */
 const LEGACY_TABS: Record<string, Tab> = {
@@ -71,10 +69,10 @@ function Console() {
   const [healthError, setHealthError] = useState<string | null>(null);
   const [checking, setChecking] = useState(true);
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
-  const [userId, setUserId] = useState(RESTORED?.userId ?? "cust_001");
-  const [caseId, setCaseId] = useState(RESTORED?.caseId ?? "");
+  const [userId, setUserId] = useState("cust_001");
+  const [caseId, setCaseId] = useState("");
   // Every request and reply in this browser session, oldest first.
-  const [thread, setThread] = useState<TaskView[]>(RESTORED?.thread ?? []);
+  const [thread, setThread] = useState<TaskView[]>([]);
   const [approvalCount, setApprovalCount] = useState<number | null>(null);
   // One counter that every tab watches, so a single Refresh keeps the whole
   // console in step instead of each panel refreshing on its own.
@@ -88,8 +86,7 @@ function Console() {
   const [focusNonce, setFocusNonce] = useState(0);
   // Clearing is destructive, so it always asks first.
   const [confirmNewSession, setConfirmNewSession] = useState(false);
-  const threadRef = useRef<TaskView[]>(RESTORED?.thread ?? []);
-  const announcedRestore = useRef(false);
+  const threadRef = useRef<TaskView[]>([]);
   // Overlapping polls are possible (5s live poll + manual Refresh); only the
   // newest response may write state, so an older one cannot undo a newer sync.
   const refreshSeq = useRef(0);
@@ -156,24 +153,6 @@ function Console() {
     [],
   );
 
-  // Mirror the open conversation into this browser. Refresh only merges newer
-  // server data into it; it never clears anything.
-  useEffect(() => {
-    saveSession({ userId, caseId, thread, savedAt: new Date().toISOString() });
-  }, [userId, caseId, thread]);
-
-  useEffect(() => {
-    if (announcedRestore.current) return;
-    announcedRestore.current = true;
-    const count = RESTORED?.thread.length ?? 0;
-    if (count > 0) {
-      toast.push(
-        `Session restored — ${count} ${count === 1 ? "exchange" : "exchanges"} from this browser.`,
-        "info",
-      );
-    }
-  }, [toast]);
-
   const refresh = useCallback(
     async (silent = false) => {
       const seq = ++refreshSeq.current;
@@ -195,6 +174,7 @@ function Console() {
       if (healthResult.status === "fulfilled") {
         setHealth(healthResult.value);
         setHealthError(null);
+        setCheckedAt(new Date());
       } else {
         setHealth(null);
         setHealthError((healthResult.reason as Error).message);
@@ -230,7 +210,6 @@ function Console() {
       }
 
       if (!silent) setChecking(false);
-      setCheckedAt(new Date());
     },
     [toast],
   );
@@ -260,12 +239,12 @@ function Console() {
     }
     setRefreshSignal((current) => current + 1);
     void refresh();
-    toast.push("New session started — the conversation and tab state were cleared.", "info");
+    toast.push("New session started — the conversation and context on screen were cleared.", "info");
   }, [applyTask, refresh, toast]);
 
   useEffect(() => {
-    // A browser refresh starts a new session: drop any conversation saved by a
-    // previous visit before syncing, so nothing created earlier is shown.
+    // A browser refresh starts a new session. Remove a conversation left by an
+    // older build that still wrote one to localStorage, then sync.
     clearSession();
     void refresh();
     // Background sync only while the page is visible; returning to the tab
@@ -435,7 +414,11 @@ function Console() {
                 <IconPlus size={15} />
                 <span>New session</span>
               </button>
-              {checkedAt && <span className="tiny muted">updated {relativeTime(checkedAt.toISOString())}</span>}
+              {checkedAt && (
+                <span className="tiny muted">
+                  checked <time dateTime={checkedAt.toISOString()}>{relativeTime(checkedAt.toISOString())}</time>
+                </span>
+              )}
             </div>
           </header>
 
@@ -443,8 +426,8 @@ function Console() {
             <div className="banner banner-warn confirm-clear" role="alert">
               <IconAlert size={16} />
               <span>
-                <strong>Start a new session?</strong> This clears the conversation and context saved
-                in this browser. Requests and approvals already sent are kept in the history.
+                <strong>Start a new session?</strong> This clears the conversation and context on
+                screen. Requests and approvals already sent are kept in the history.
               </span>
               <div className="inline-form">
                 <button className="btn btn-reject" onClick={startNewSession}>

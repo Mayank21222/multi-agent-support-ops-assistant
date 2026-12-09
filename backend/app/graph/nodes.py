@@ -217,10 +217,9 @@ def _compose_billing_response(result: WorkerResult) -> str:
         parts.append(result.detail)
     for action in result.actions:
         if action.status is ActionStatus.EXECUTED:
-            parts.append(
-                f"Result: {action.summary} "
-                f"(confirmation {action.confirmation_id})."
-            )
+            # The worker summary already says what happened; the confirmation
+            # number is the only extra fact the customer needs.
+            parts.append(f"Confirmation number {action.confirmation_id}.")
     return "\n\n".join(parts)
 
 
@@ -777,7 +776,8 @@ def billing_worker_node(state: WorkflowState, deps: GraphDeps) -> Command:
             status=WorkerStatus.WAITING_FOR_APPROVAL,
             summary=(
                 f"A refund of ₹{proposal.amount_inr:.2f} for invoice {invoice_id} is above the "
-                f"₹{proposal.policy_limit_inr:.2f} automatic refund limit, so it needs approval."
+                f"₹{proposal.policy_limit_inr:.2f} amount we can refund automatically, so a "
+                f"person needs to approve it."
             ),
             proposed_action=proposal,
             approval_id=approval_id,
@@ -854,14 +854,15 @@ def billing_worker_node(state: WorkflowState, deps: GraphDeps) -> Command:
         state["case_id"],
         state["user_id"],
         state["task_id"],
-        f"Refund ₹{proposal.amount_inr:.2f} on {invoice_id} sent within the automatic refund limit.",
+        f"Refund ₹{proposal.amount_inr:.2f} on {invoice_id} sent under the ₹{proposal.policy_limit_inr:.2f} approval limit.",
     )
     result = WorkerResult(
         worker="billing",
         status=WorkerStatus.COMPLETED,
         summary=(
-            f"Refund of ₹{proposal.amount_inr:.2f} for invoice {invoice_id} was sent in the "
-            f"practice environment, within the ₹{proposal.policy_limit_inr:.2f} automatic refund limit."
+            f"Refund of ₹{proposal.amount_inr:.2f} for invoice {invoice_id} was sent. "
+            f"It was under the ₹{proposal.policy_limit_inr:.2f} approval limit, so it did not "
+            f"need a person to approve it."
         ),
         actions=[
             ActionRecord(
@@ -869,7 +870,7 @@ def billing_worker_node(state: WorkflowState, deps: GraphDeps) -> Command:
                 status=ActionStatus.EXECUTED,
                 confirmed=True,
                 confirmation_id=execution["confirmation_id"],
-                summary=f"Refund of ₹{proposal.amount_inr:.2f} on {invoice_id}.",
+                summary=f"Refund of ₹{proposal.amount_inr:.2f} sent for {invoice_id}.",
                 details={"amount_inr": proposal.amount_inr, "invoice_id": invoice_id},
             )
         ],
@@ -1038,7 +1039,7 @@ def approval_gate_node(state: WorkflowState, deps: GraphDeps) -> Command:
         "reason": proposal.reason,
         "policy_limit_inr": proposal.policy_limit_inr,
         "context": approval.context if approval else {},
-        "instruction": "Approve or decline this practice refund. Declining sends nothing.",
+        "instruction": "Approve or decline this refund. Declining sends nothing.",
     }
     decision = interrupt(payload)
 
@@ -1174,7 +1175,7 @@ def execute_refund_node(state: WorkflowState, deps: GraphDeps) -> Command:
         status=WorkerStatus.COMPLETED,
         summary=(
             f"The approved refund of ₹{proposal.amount_inr:.2f} for invoice "
-            f"{proposal.invoice_id} was sent in the practice environment."
+            f"{proposal.invoice_id} was sent."
         ),
         actions=[
             ActionRecord(

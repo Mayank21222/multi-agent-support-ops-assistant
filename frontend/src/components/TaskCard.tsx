@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ApiError, api, replayApprovalDecision } from "../api";
 import type { TaskView } from "../types";
 import { useToast } from "../hooks/useToast";
+import History from "./History";
 import Pipeline from "./Pipeline";
 import {
   CopyButton,
@@ -179,7 +180,7 @@ export default function TaskCard({ task, onUpdate }: {
         <Notice tone="warn">
           <strong>This needs your approval.</strong> A refund of {money(approval.amount_inr)} was
           requested and is waiting for a person to decide.
-          <p className="muted">{approval.reason}</p>
+          <p className="muted">Reason: {approval.reason}</p>
           <p className="muted small">
             Approval <code>{approval.approval_id}</code> · requested{" "}
             {relativeTime(approval.requested_at)}
@@ -231,7 +232,7 @@ export default function TaskCard({ task, onUpdate }: {
           </div>
           {confirming && (
             <p className="small muted">
-              Approving sends the refund once in the practice environment and continues the request.
+              Approving sends the refund once and continues the request.
             </p>
           )}
         </Notice>
@@ -264,8 +265,7 @@ export default function TaskCard({ task, onUpdate }: {
           </div>
 
           <Pipeline task={task} />
-
-
+          <History task={task} />
         </div>
       </details>
     </div>

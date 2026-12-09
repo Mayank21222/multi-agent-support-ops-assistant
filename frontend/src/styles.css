@@ -1471,6 +1471,29 @@ details[open] > summary::before {
   gap: 12px;
 }
 
+.approval-head-main {
+  min-width: 0;
+}
+
+.approval-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-top: 2px;
+}
+
+.approval-id {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.approval-id code {
+  overflow-wrap: anywhere;
+}
+
 .approval h3 {
   font-variant-numeric: tabular-nums;
 }
@@ -1766,9 +1789,14 @@ details[open] > summary::before {
     padding: 20px 16px 32px;
   }
 
-  .split,
-  .metrics {
+  .split {
     grid-template-columns: 1fr;
+  }
+
+  /* Four single-column KPI cards wasted a phone screen; two by two stays
+     readable and keeps the actual list above the fold. */
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .section-head {
@@ -2627,6 +2655,72 @@ code {
   margin-top: 10px;
 }
 
+/* Plain-language history inside task details. */
+.history {
+  display: grid;
+  gap: 4px;
+}
+
+.history h4 {
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.history-step {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--line);
+  font-size: 0.82rem;
+  color: var(--ink-2);
+}
+
+.history-step:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.history-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted-2);
+  transform: translateY(-1px);
+}
+
+.history-step.is-good .history-dot {
+  background: var(--green);
+}
+
+.history-step.is-warn .history-dot {
+  background: var(--amber);
+}
+
+.history-step.is-bad .history-dot {
+  background: var(--red);
+}
+
+.history-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.history-time {
+  white-space: nowrap;
+}
+
 .task-log h4,
 .dev-details h4 {
   margin: 0 0 4px;
@@ -3026,6 +3120,19 @@ code {
 }
 
 @media (max-width: 640px) {
+  /* On a phone the page scrolls, not a small box inside it: expanded details
+     and history are otherwise cut off inside the conversation area. */
+  .chat-thread {
+    max-height: none;
+    overflow: visible;
+    overscroll-behavior: auto;
+    padding-right: 0;
+  }
+
+  .head-actions .tiny {
+    display: none;
+  }
+
   .activity-item {
     gap: 9px;
     padding: 10px;
@@ -3034,6 +3141,14 @@ code {
   .activity-time,
   .activity-item .chevron {
     display: none;
+  }
+
+  .activity-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
   }
 }
 
