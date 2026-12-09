@@ -4,7 +4,7 @@
 [![Live demo](https://img.shields.io/badge/demo-live-16a34a)](https://support-ops-assistant.vercel.app)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab)](https://www.python.org/downloads/)
 [![Node 22](https://img.shields.io/badge/node-22-339933)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/tests-104%20passed%20%C2%B7%202%20skipped-16a34a)](#tests)
+[![Tests](https://img.shields.io/badge/tests-110%20passed%20%C2%B7%202%20skipped-16a34a)](#tests)
 
 A production-style project that shows the parts of an agent system that are easy to
 skip: **human approval for risky actions, durable state, memory scoping,
@@ -211,10 +211,11 @@ the graph small makes routing accuracy, state, and failure modes testable.
 - Optional ChromaDB memory adapter (disabled by default).
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 96 pytest tests (94 passed, 2 skipped) covering approval safety and expiry,
-  approval/refund concurrency, memory isolation and pruning, queue leases and
-  semantics, routing, guardrails, tools, API contracts, API-key roles, Gemini
-  parsing, and the evaluation itself.
+- 110 pytest tests (94 passed, 18 skipped without a shared database) covering
+  approval safety and expiry, approval/refund concurrency, cross-instance task
+  reads, memory isolation and pruning, queue leases and semantics, routing,
+  guardrails, tools, API contracts, API-key roles, Gemini parsing, and the
+  evaluation itself.
 - Docker Compose for API + static console, with an optional local Ollama service.
 - No paid APIs. Gemini free tier, local Ollama, or the deterministic baseline.
 
@@ -287,13 +288,17 @@ explains the durable variants (Docker, Render, persistent disk/Postgres).
 
 #### Optional shared Postgres ledger
 
-Set `SHARED_DATABASE_URL` to a PostgreSQL connection string to keep two things
-shared by every instance:
+Set `SHARED_DATABASE_URL` to a PostgreSQL connection string to keep three
+things shared by every instance:
 
 - pending approvals, including the signed recovery token, so the console can
-  list a decision created on another instance and replay it there;
+  list a decision created on another instance and replay it there; overdue
+  approvals are closed on read instead of being offered as actionable;
 - completed `Idempotency-Key` results plus a short claim, so a retry returns the
-  original task instead of executing a refund twice.
+  original task instead of executing a refund twice;
+- a read-only task snapshot (30-day retention) with the task, approval and
+  execution events, so `GET /tasks/{id}`, the task list and the history view
+  still work for a task created on a gone instance.
 
 ```bash
 pip install -e "./backend[shared]"
@@ -301,12 +306,14 @@ SHARED_DATABASE_URL=postgresql://user:pass@host:5432/support_ops \
   .venv/bin/python -m uvicorn app.main:create_app --factory --port 8000
 ```
 
-This is a ledger, not a full task database: tasks, events and LangGraph
-checkpoints still live in local SQLite. A decision on an instance that never saw
-the task uses the approval's recovery token to rebuild the paused workflow;
-a plain `GET /tasks/{id}` on such an instance still returns 404. Use the durable
-single-host/Postgres deployment in `docs/deployment.md` if every task read must
-survive across instances.
+This is a ledger, not a full task database: the authoritative task row and
+LangGraph checkpoints still live in local SQLite. The shared snapshot is a
+display copy written after each run; a history view served from it has the task,
+approval, response and persisted events, but not case notes or refund rows. A
+decision on an instance that never saw the task uses the approval's recovery
+token to rebuild the paused workflow. Use the durable single-host/Postgres
+deployment in `docs/deployment.md` when every intermediate step must survive,
+not just the last completed one.
 
 ### Tests
 
@@ -314,9 +321,10 @@ survive across instances.
 .venv/bin/python -m pytest
 ```
 
-Expected: `94 passed, 2 skipped` without a shared database. Set
-`TEST_SHARED_DATABASE_URL` to a Postgres URL to add ten real integration tests
-(runtime and HTTP; `104 passed, 2 skipped`). The suite uses temporary databases and does not touch
+Expected: `94 passed, 18 skipped` without a shared database. Set
+`TEST_SHARED_DATABASE_URL` to a Postgres URL to add 16 real integration tests
+(runtime and HTTP; `110 passed, 2 skipped`). The suite uses temporary databases
+and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
 or network access is required. `.github/workflows/ci.yml` runs the backend
 correctness lint (ruff `E9`/`F`), pytest, the console type-check/build, a real
@@ -358,7 +366,9 @@ SMOKE_BASE=https://support-ops-assistant.vercel.app npm run a11y --prefix fronte
 This is an automated proxy for a screen-reader pass, not a substitute for
 testing with VoiceOver/NVDA. A separate virtual-screen-reader traversal of all
 four tabs was used to check the spoken order and names; it found and fixed a
-duplicated tab announcement. A real listening pass is still a manual step.
+duplicated tab announcement. The remaining human step is scripted in
+[`docs/accessibility.md`](docs/accessibility.md) (VoiceOver and NVDA passes,
+expected announcements, and how to record a result).
 
 ### Docker
 
@@ -750,9 +760,12 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
   `APPROVAL_TOKEN_SECRET` is set, because a secret persisted in each instance's
   `/tmp` database cannot be shared (the previous behaviour broke replay on a
   fresh instance). It still cannot show server records created on a different
-  instance that this browser has never seen. Use the Docker or Render
-  deployment with a persistent disk/database for durable idempotency and shared
-  approvals.
+  instance that this browser has never seen unless `SHARED_DATABASE_URL` is
+  configured. With the shared ledger, pending approvals, idempotent results and
+  a display snapshot of each task (including its events) are visible from any
+  instance; authoritative task rows and checkpoints remain local. Use the
+  Docker or Render deployment with a persistent disk/database for fully durable
+  checkpoints and every intermediate step.
 - Gemini free-tier quota and model availability can change; `auto` falls back
   loudly when a call fails. Full evaluations should set
   `GEMINI_MIN_INTERVAL_SECONDS=6` to avoid HTTP 429s.

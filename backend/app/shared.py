@@ -1,27 +1,32 @@
 """Optional PostgreSQL ledger for multi-instance approvals and idempotency.
 
-SQLite remains the zero-config store. When ``SHARED_DATABASE_URL`` is set, two
-small pieces of state are mirrored to Postgres so they survive a serverless cold
-start and are visible from every instance:
+SQLite remains the zero-config store. When ``SHARED_DATABASE_URL`` is set, a
+few small pieces of state are mirrored to Postgres so they survive a serverless
+cold start and are visible from every instance:
 
 * pending approvals, including the signed recovery token, so any console can
   list them and a fresh instance can replay the decision;
 * completed idempotent task results plus a short claim, so a retry with the same
-  ``Idempotency-Key`` does not execute the workflow (and a refund) twice.
+  ``Idempotency-Key`` does not execute the workflow (and a refund) twice;
+* a read-only task snapshot, so a task created on a gone instance can still be
+  listed and opened instead of returning 404.
 
-This is deliberately not a full task/checkpoint database: the business record
-and LangGraph checkpoints stay local. The approval token is what lets a fresh
-instance rebuild a paused workflow.
+This is deliberately not a full task/checkpoint database: the authoritative
+business record and LangGraph checkpoints stay local, and the snapshot is a
+display/recovery copy of the task plus its events. The approval token is what
+lets a fresh instance rebuild a paused workflow.
 """
 
 from __future__ import annotations
 
 import json
 import threading
+import time
 from typing import Any
 
 from .observability import get_logger
-from .schemas import ApprovalRecord, ApprovalStatus
+from .schemas import ApprovalRecord, ApprovalStatus, TaskView
+from .utils import is_past
 
 logger = get_logger(__name__)
 
@@ -45,7 +50,21 @@ CREATE TABLE IF NOT EXISTS shared_idempotency (
     claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id, idempotency_key)
 );
+
+CREATE TABLE IF NOT EXISTS shared_tasks (
+    task_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    payload JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_shared_tasks_user
+    ON shared_tasks (user_id, updated_at DESC);
 """
+
+# Snapshots are a recovery copy, not an audit archive. Keeping a bounded window
+# stops a long-lived ledger from growing without limit.
+SNAPSHOT_RETENTION_DAYS = 30
 
 
 class SharedStore:
@@ -56,6 +75,7 @@ class SharedStore:
         self.timeout = timeout
         self._schema_ready = False
         self._schema_lock = threading.Lock()
+        self._pruned_at = 0.0
 
     def _connect(self):  # type: ignore[no-untyped-def]
         import psycopg
@@ -139,14 +159,160 @@ class SharedStore:
             logger.warning("Shared approval read failed: %s", exc)
             return []
         approvals: list[ApprovalRecord] = []
+        expired: list[str] = []
         for row in rows:
             try:
                 record = ApprovalRecord.model_validate(row["payload"])
-                if record.status is ApprovalStatus.PENDING:
-                    approvals.append(record)
             except Exception:  # noqa: BLE001 - ignore a malformed old row
                 continue
+            if record.status is not ApprovalStatus.PENDING:
+                continue
+            # Nothing runs the admin reconcile loop on a serverless host, so an
+            # overdue approval would otherwise stay actionable forever and fail
+            # only when a reviewer clicks it. Close it here and in the ledger.
+            if is_past(record.expires_at):
+                expired.append(record.approval_id)
+                continue
+            approvals.append(record)
+        if expired:
+            self.mark_decided_many(expired, ApprovalStatus.REJECTED)
         return approvals
+
+    def mark_decided_many(
+        self, approval_ids: list[str], status: ApprovalStatus
+    ) -> None:
+        if not approval_ids:
+            return
+        try:
+            with self._connect() as conn:
+                conn.execute(
+                    "UPDATE shared_approvals SET status=%s, updated_at=now()"
+                    " WHERE approval_id = ANY(%s) AND status='pending'",
+                    (status.value, approval_ids),
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Shared approval bulk update failed: %s", exc)
+
+    def mirror_task(
+        self, view: TaskView, events: list[dict[str, Any]] | None = None
+    ) -> None:
+        """Keep a display copy of the task so another instance can serve it.
+
+        The payload also carries the execution events, because they live in
+        local SQLite and would otherwise disappear with the instance. Version 2
+        is a wrapper; a versionless payload is an older bare task snapshot.
+        """
+        payload = json.dumps(
+            {
+                "v": 2,
+                "task": view.model_dump(mode="json"),
+                "events": events or [],
+            },
+            default=str,
+        )
+        try:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO shared_tasks (task_id, user_id, status, payload, updated_at)
+                    VALUES (%s, %s, %s, %s::jsonb, now())
+                    ON CONFLICT (task_id) DO UPDATE
+                    SET user_id=excluded.user_id, status=excluded.status,
+                        payload=excluded.payload, updated_at=now()
+                    """,
+                    (view.task_id, view.user_id, view.status.value, payload),
+                )
+                if time.monotonic() - self._pruned_at > 3600:
+                    conn.execute(
+                        "DELETE FROM shared_tasks WHERE updated_at < now()"
+                        " - make_interval(days => %s)",
+                        (SNAPSHOT_RETENTION_DAYS,),
+                    )
+                    self._pruned_at = time.monotonic()
+        except Exception as exc:  # noqa: BLE001 - optional infrastructure
+            logger.warning("Shared task mirror failed: %s", exc)
+
+    @staticmethod
+    def _parse_snapshot(payload: Any) -> dict[str, Any] | None:
+        if not isinstance(payload, dict):
+            return None
+        if payload.get("v") == 2 and isinstance(payload.get("task"), dict):
+            task_payload = payload["task"]
+            events = payload.get("events")
+            if not isinstance(events, list):
+                events = []
+        else:
+            # Snapshot written before the wrapper existed: the payload is the
+            # task itself and no events were stored.
+            task_payload = payload
+            events = []
+        try:
+            return {"task": TaskView.model_validate(task_payload), "events": events}
+        except Exception:  # noqa: BLE001 - ignore a malformed snapshot
+            return None
+
+    def get_task(self, task_id: str) -> dict[str, Any] | None:
+        """Return ``{"task": TaskView, "events": [...]}`` for a snapshot."""
+        try:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT payload FROM shared_tasks WHERE task_id=%s", (task_id,)
+                ).fetchone()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Shared task read failed: %s", exc)
+            return None
+        if row is None:
+            return None
+        return self._parse_snapshot(row["payload"])
+
+    def list_tasks(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        user_id: str | None = None,
+        status: str | None = None,
+    ) -> list[TaskView]:
+        clauses = ["TRUE"]
+        params: list[Any] = []
+        if user_id:
+            clauses.append("user_id=%s")
+            params.append(user_id)
+        if status:
+            clauses.append("status=%s")
+            params.append(status)
+        params.extend([max(1, limit), max(0, offset)])
+        try:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT payload FROM shared_tasks"
+                    f" WHERE {' AND '.join(clauses)}"
+                    " ORDER BY updated_at DESC LIMIT %s OFFSET %s",
+                    params,
+                ).fetchall()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Shared task list failed: %s", exc)
+            return []
+        tasks: list[TaskView] = []
+        for row in rows:
+            snapshot = self._parse_snapshot(row["payload"])
+            if snapshot is not None:
+                tasks.append(snapshot["task"])
+        return tasks
+
+    def delete_task(self, task_id: str) -> None:
+        try:
+            with self._connect() as conn:
+                conn.execute("DELETE FROM shared_tasks WHERE task_id=%s", (task_id,))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Shared task delete failed: %s", exc)
+
+    def purge_user(self, user_id: str) -> None:
+        try:
+            with self._connect() as conn:
+                conn.execute("DELETE FROM shared_tasks WHERE user_id=%s", (user_id,))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Shared user purge failed: %s", exc)
 
     def claim_idempotency(
         self,

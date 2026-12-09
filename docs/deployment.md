@@ -96,22 +96,30 @@ curl https://<your-app>.vercel.app/api/health
   run is allowed (`/health` reports `serverless: true`). The console no longer
   embeds an evaluation runner.
 - A request that creates a task and a later request that lists tasks can land on
-  different instances. Tasks, events and checkpoints are still per-instance.
+  different instances. Without a shared database, tasks, events and checkpoints
+  are per-instance.
 - Rebuilds and cold starts are a few seconds slower while Python dependencies
   load.
 
-### Sharing approvals and idempotency across instances
+### Sharing state across instances
 
 Set `SHARED_DATABASE_URL` to a PostgreSQL URL (Neon, Supabase, RDS, or a local
-container) to remove the two most visible cross-instance gaps:
+container) to remove the most visible cross-instance gaps:
 
 - pending approvals, with their signed recovery tokens, are mirrored and listed
   by every instance; a decision on a fresh instance replays the paused workflow
-  from that token;
+  from that token. An approval that passes its expiry is closed when the list is
+  read, so no serverless host needs the admin reconcile loop to keep offering
+  only live decisions;
 - `Idempotency-Key` claims and completed responses are shared, so a retry does
   not run the workflow (and refund) twice. A running claim blocks a duplicate
   for `SHARED_CLAIM_STALE_SECONDS` (120s by default), after which it can be
-  retried in case the first instance died.
+  retried in case the first instance died;
+- a read-only task snapshot (30-day retention) with the task, approval and
+  execution events is mirrored after each run, so `GET /tasks/{id}`,
+  `GET /tasks`, and `GET /tasks/{id}/history` work on an instance that never saw
+  the task. The history response is marked `"source": "shared_snapshot"`; case
+  notes and refund rows are not part of the snapshot.
 
 Install the extra and add the variable in Vercel:
 
@@ -121,11 +129,12 @@ vercel env add SHARED_DATABASE_URL production
 ```
 
 `/health` reports `"shared_store": true`. The ledger is deliberately narrow:
-`GET /tasks/{id}` for a task that only exists on a cold, gone instance still
-returns 404, and refund execution for an approval created elsewhere happens
-when the console replays the signed token. For fully durable reads, use section
-3 or 4 with a persistent SQLite volume and set `VITE_API_BASE` in the frontend
-build to the API origin.
+the authoritative task row and LangGraph checkpoints still live on the instance,
+and the snapshot is a display/recovery copy updated after each run. Refund
+execution for an approval created elsewhere happens when the console replays the
+signed token. For checkpoints and every intermediate step, use section 3 or 4
+with a persistent SQLite volume and set `VITE_API_BASE` in the frontend build to
+the API origin.
 
 ## 3. Docker (durable, single host)
 

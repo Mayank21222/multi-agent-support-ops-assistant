@@ -241,6 +241,27 @@ class Runtime:
         except Exception as exc:  # noqa: BLE001 - the local record is authoritative
             logger.warning("Could not mirror approval to the shared store: %s", exc)
 
+    def _mirror_shared_task(self, view: TaskView) -> None:
+        if self.shared is None:
+            return
+        try:
+            events = self.db.list_events(view.task_id)
+        except Exception:  # noqa: BLE001 - events are best-effort
+            events = []
+        try:
+            self.shared.mirror_task(view, events)
+        except Exception as exc:  # noqa: BLE001 - the local record is authoritative
+            logger.warning("Could not mirror task to the shared store: %s", exc)
+
+    def _shared_snapshot(self, task_id: str) -> dict[str, Any] | None:
+        if self.shared is None:
+            return None
+        try:
+            return self.shared.get_task(task_id)
+        except Exception as exc:  # noqa: BLE001 - optional infrastructure
+            logger.warning("Could not read task from the shared store: %s", exc)
+            return None
+
     def _new_task(
         self, request: TaskCreateRequest, *, forced_task_id: str | None = None
     ) -> TaskView:
@@ -413,6 +434,7 @@ class Runtime:
             ),
             step_count=(task.step_count if task else 0),
         )
+        self._mirror_shared_task(self.get_task_view(task_id))
         raise RuntimeWorkflowError(message) from exc
 
     def _persist_from_checkpoint(self, task_id: str, thread_id: str, *, event: str) -> TaskView:
@@ -459,7 +481,9 @@ class Runtime:
                 "approval_id": state.get("approval_id") if state else None,
             },
         )
-        return self.get_task_view(task_id, state=state)
+        view = self.get_task_view(task_id, state=state)
+        self._mirror_shared_task(view)
+        return view
 
     def _state_values(self, thread_id: str) -> dict[str, Any]:
         try:
@@ -471,6 +495,12 @@ class Runtime:
     def get_task_view(self, task_id: str, state: dict[str, Any] | None = None) -> TaskView:
         task = self.db.get_task(task_id)
         if task is None:
+            # This instance never saw the task (serverless cold start or a
+            # sibling replica). The shared ledger's display copy still lets the
+            # console list and open it instead of showing a 404.
+            snapshot = self._shared_snapshot(task_id)
+            if snapshot is not None:
+                return snapshot["task"]
             raise NotFoundError(task_id)
         if state is None:
             state = self._state_values(task.thread_id)
@@ -527,14 +557,48 @@ class Runtime:
         offset: int = 0,
         status: str | None = None,
     ) -> list[TaskRecord]:
-        return self.db.list_tasks(
-            limit=limit, user_id=user_id, offset=offset, status=status
+        local = self.db.list_tasks(
+            limit=limit + offset, user_id=user_id, offset=0, status=status
         )
+        if self.shared is None:
+            return local[offset:]
+        # Merge the shared display copies so Activity still shows work created on
+        # an instance this one has not seen. The local row wins on a tie because
+        # it is authoritative for that instance.
+        shared = self.shared.list_tasks(
+            limit=limit + offset,
+            offset=0,
+            user_id=user_id,
+            status=status,
+        )
+        seen = {item.task_id for item in local}
+        merged = [*local, *(item for item in shared if item.task_id not in seen)]
+        merged.sort(key=lambda item: item.updated_at, reverse=True)
+        return merged[offset : offset + limit]
 
     def get_history(self, task_id: str) -> dict[str, Any]:
         task = self.db.get_task(task_id)
         if task is None:
-            raise NotFoundError(task_id)
+            # The shared snapshot carries the task, its approval and the
+            # execution events. Case notes and refund rows are not part of it,
+            # so those are returned empty rather than invented.
+            snapshot = self._shared_snapshot(task_id)
+            if snapshot is None:
+                raise NotFoundError(task_id)
+            view = snapshot["task"]
+            approval = view.approval
+            return {
+                "task": view.model_dump(mode="json"),
+                "events": snapshot["events"],
+                "execution_log": view.execution_log,
+                "route_history": [],
+                "worker_results": view.worker_results,
+                "conversation": [],
+                "approval": approval.model_dump(mode="json") if approval else None,
+                "case_notes": [],
+                "refunds": [],
+                "source": "shared_snapshot",
+            }
         state = self._state_values(task.thread_id)
         refunds = self.db.list_refunds_for_task(task_id)
         approval = self.db.get_approval_for_task(task_id)
@@ -642,9 +706,16 @@ class Runtime:
         )
 
     def pending_approvals(self, user_id: str | None = None) -> list[ApprovalRecord]:
+        local = self.db.list_approvals(ApprovalStatus.PENDING, user_id=user_id)
+        # Serverless hosts never run the admin reconcile loop, so close overdue
+        # approvals on read. This also marks the shared row through the normal
+        # decision hook; the API then never offers an action that would 409.
+        if any(is_past(item.expires_at) for item in local):
+            self.db.expire_stale_approvals()
         local = [
             self._with_resume_token(item)
-            for item in self.db.list_approvals(ApprovalStatus.PENDING, user_id=user_id)
+            for item in local
+            if not is_past(item.expires_at)
         ]
         if self.shared is None:
             return local
@@ -1051,7 +1122,9 @@ class Runtime:
 
         self.db.add_event(task_id, trace_id, "approval_resumed", {"approval_id": approval_id, "approved": approve, "replayed": True})
         self._metrics["approval_replays"] = self._metrics.get("approval_replays", 0) + 1
-        return self.get_task_view(task_id)
+        view = self.get_task_view(task_id)
+        self._mirror_shared_task(view)
+        return view
 
     # ----------------------------------------------------------- reconciliation
     def _reconcile_approval(self, approval_id: str) -> dict[str, Any]:
@@ -1106,6 +1179,7 @@ class Runtime:
             pending_approval_id=None,
             worker="billing",
         )
+        self._mirror_shared_task(self.get_task_view(task.task_id))
         return {
             "approval_id": approval_id,
             "repaired": True,
@@ -1199,6 +1273,8 @@ class Runtime:
 
     def purge_user_data(self, user_id: str) -> dict[str, int]:
         result = self.db.purge_user_data(user_id)
+        if self.shared is not None:
+            self.shared.purge_user(user_id)
         try:
             self.db.add_audit("system", "purge_user_data", user_id, result)
         except Exception:  # noqa: BLE001
@@ -1223,7 +1299,10 @@ class Runtime:
         return counts
 
     def delete_task(self, task_id: str) -> int:
-        return self.db.delete_task_data(task_id)
+        removed = self.db.delete_task_data(task_id)
+        if self.shared is not None:
+            self.shared.delete_task(task_id)
+        return removed
 
     # ------------------------------------------------------------------- jobs
     def enqueue_job(

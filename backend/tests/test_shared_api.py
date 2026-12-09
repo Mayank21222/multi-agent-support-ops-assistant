@@ -43,7 +43,7 @@ def clean_shared():
     import psycopg
 
     with psycopg.connect(URL, autocommit=True) as conn:
-        conn.execute("TRUNCATE shared_approvals, shared_idempotency")
+        conn.execute("TRUNCATE shared_approvals, shared_idempotency, shared_tasks")
     yield
 
 
@@ -112,3 +112,51 @@ def test_health_reports_shared_store(apps):
     health = first.get("/health").json()
     assert health["shared_store"] is True
     assert health["database"] is True
+
+
+def test_task_created_on_a_is_readable_on_b(apps):
+    first, second = apps
+    created = first.post("/tasks", json={"user_id": "cust_001", "message": SMALL})
+    assert created.status_code == 200, created.text
+    task_id = created.json()["task_id"]
+
+    opened = second.get(f"/tasks/{task_id}")
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["status"] == "completed"
+    assert opened.json()["final_response"] == created.json()["final_response"]
+
+    listed = second.get("/tasks")
+    assert listed.status_code == 200
+    assert [item["task_id"] for item in listed.json()] == [task_id]
+
+    history = second.get(f"/tasks/{task_id}/history")
+    assert history.status_code == 200
+    assert history.json()["source"] == "shared_snapshot"
+    assert history.json()["events"]
+    assert "task_finished" in {
+        item["event"] for item in history.json()["events"]
+    }
+
+
+def test_expired_approval_is_not_listed_anywhere(apps):
+    first, second = apps
+    created = first.post("/tasks", json={"user_id": "cust_001", "message": HIGH})
+    assert created.status_code == 200, created.text
+    approval_id = created.json()["approval"]["approval_id"]
+
+    # Force the approval past its deadline, then read it through the sibling.
+    runtime = first.app.state.runtime if hasattr(first.app, "state") else None
+    assert runtime is not None
+    import sqlite3
+
+    with sqlite3.connect(runtime.settings.database_path) as conn:
+        conn.execute(
+            "UPDATE approvals SET expires_at='2000-01-01T00:00:00+00:00'"
+            " WHERE approval_id=?",
+            (approval_id,),
+        )
+
+    # Reading through the instance that owns the row closes it and mirrors the
+    # decision to the ledger; the sibling must then agree.
+    assert first.get("/approvals/pending").json() == []
+    assert second.get("/approvals/pending").json() == []

@@ -701,3 +701,56 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
   `GET /tasks/{id}` for a task that only ever existed on a gone instance still
   404s; full durability needs the persistent-volume deployment documented in
   `docs/deployment.md`.
+
+## 2026-12-09 — Milestone 27: overdue approvals and cross-instance task reads
+
+Scope: close the two remaining cross-instance gaps that can be fixed in code
+without an external account, and finish the manual accessibility follow-up.
+
+- **Overdue approvals were still actionable.** Nothing runs
+  `/admin/reconcile` on a serverless host, so a pending approval past
+  `APPROVAL_TTL_HOURS` stayed in `/approvals/pending` and only failed when a
+  reviewer clicked it. Pending reads now close overdue rows through
+  `expire_stale_approvals()` (which mirrors the decision), and the shared ledger
+  filters and rejects overdue payloads on read. Both local and shared lists now
+  agree without an admin call.
+- **Task reads on a gone instance.** The shared ledger now mirrors a read-only
+  `TaskView` snapshot after each run, decision, replay, failure and reconcile,
+  retained for 30 days. `GET /tasks/{id}`, `GET /tasks` and
+  `GET /tasks/{id}/history` fall back to it, so Activity and an opened task no
+  longer vanish with the instance. The history response is labelled
+  `"source": "shared_snapshot"` and intentionally carries no per-instance
+  execution events. Local rows always win; purge and delete remove snapshots.
+- **Real integration tests.** Six new tests against Postgres: task snapshot read
+  and list on a sibling instance, local read-time expiry mirrored to the ledger,
+  overdue shared approvals, purge, and two HTTP-level reads. Suite is now
+  `110 passed, 2 skipped` with Postgres and `94 passed, 18 skipped` without.
+- **Manual accessibility follow-up.** Added `docs/accessibility.md`: what the
+  automated audit covers, a VoiceOver (macOS) and NVDA (Windows) checklist with
+  expected announcements for all four sections, how to record a result, and the
+  known limits. The README links it and the test badge is updated.
+- Docs updated: `README.md`, `docs/deployment.md`, `docs/accessibility.md`.
+- Verified: `pytest` with a real `postgres:16-alpine` container
+  (`110 passed, 2 skipped`), the default SQLite suite (`94 passed, 18 skipped`),
+  and lint/format clean. No frontend source changed.
+
+## 2026-12-09 — Milestone 28: shared events, proven Docker durability
+
+- **Execution events now survive with the task snapshot.** The shared ledger
+  payload is a versioned wrapper (`v: 2`) holding the task and its persisted
+  events. A sibling instance's history view returns those events instead of an
+  empty list; older bare-task payloads are still read. Case notes and refund
+  rows remain local and are returned empty, not fabricated. Tests assert
+  `task_created` and `task_finished` are present through the sibling HTTP API.
+- **Durability was proven, not just documented.** Built the backend image,
+  started it with a named volume, created a ₹500 approval-backed refund, then
+  removed the container and started a fresh one on the same volume. The new
+  container returned the waiting task, listed the pending approval, served the
+  full event history, and the approval resumed the LangGraph checkpoint to
+  `completed` with the refund sent — so the SQLite database, checkpoints and
+  workflow state all survived a container replacement.
+- Docs (`README.md`, `docs/deployment.md`) now describe the event-carrying
+  snapshot and keep the remaining boundary explicit: authoritative checkpoints
+  and every intermediate step need the persistent-volume deployment.
+- Verified: `110 passed, 2 skipped` with real Postgres, `94 passed, 18 skipped`
+  with SQLite only, ruff and compileall clean, and the Docker restart run above.

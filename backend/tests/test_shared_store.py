@@ -15,8 +15,8 @@ import os
 import pytest
 
 from app.config import Settings
-from app.runtime import ConflictError, Runtime
-from app.schemas import TaskStatus
+from app.runtime import ConflictError, NotFoundError, Runtime
+from app.schemas import ApprovalStatus, TaskStatus
 from app.shared import SharedStore
 
 URL = os.environ.get("TEST_SHARED_DATABASE_URL", "")
@@ -36,7 +36,7 @@ def _connect():
 def clean_shared():
     SharedStore(URL)._connect().close()  # create the tables if needed
     with _connect() as conn:
-        conn.execute("TRUNCATE shared_approvals, shared_idempotency")
+        conn.execute("TRUNCATE shared_approvals, shared_idempotency, shared_tasks")
     yield
 
 
@@ -136,3 +136,76 @@ def test_stale_claim_can_be_taken_over(runtimes):
 def test_shared_flag_is_reported_in_health(runtimes):
     first, _ = runtimes
     assert first.health()["shared_store"] is True
+
+
+def test_task_snapshot_is_readable_on_another_instance(runtimes):
+    first, second = runtimes
+    original = first.run_task(user_id="cust_001", message=SMALL)
+    assert original.status is TaskStatus.COMPLETED
+    assert second.db.count_tasks() == 0
+
+    opened = second.get_task(original.task_id)
+    assert opened.task_id == original.task_id
+    assert opened.status is TaskStatus.COMPLETED
+    assert opened.final_response == original.final_response
+
+    listed = second.list_tasks(user_id="cust_001")
+    assert [item.task_id for item in listed] == [original.task_id]
+
+    history = second.get_history(original.task_id)
+    assert history["source"] == "shared_snapshot"
+    assert history["task"]["status"] == "completed"
+    assert history["events"], "execution events must survive on the sibling"
+    assert {item["event"] for item in history["events"]} >= {
+        "task_created",
+        "task_finished",
+    }
+    assert history["execution_log"] == original.execution_log
+
+
+def test_expired_local_approval_is_closed_on_read(runtimes):
+    first, second = runtimes
+    view = first.run_task(user_id="cust_001", message=HIGH)
+    approval_id = view.approval.approval_id
+
+    import sqlite3
+
+    with sqlite3.connect(first.settings.database_path) as conn:
+        conn.execute(
+            "UPDATE approvals SET expires_at='2000-01-01T00:00:00+00:00'"
+            " WHERE approval_id=?",
+            (approval_id,),
+        )
+
+    assert first.pending_approvals() == []
+    assert first.db.get_approval(approval_id).status is ApprovalStatus.REJECTED
+    # The decision hook mirrored the expiry, so a sibling instance agrees.
+    assert second.pending_approvals() == []
+
+
+def test_overdue_shared_approval_is_not_offered(runtimes):
+    first, second = runtimes
+    view = first.run_task(user_id="cust_001", message=HIGH)
+    approval = view.approval.model_copy(
+        update={"expires_at": "2000-01-01T00:00:00+00:00"}
+    )
+    first.shared.mirror_approval(approval)
+
+    assert second.pending_approvals() == []
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT status FROM shared_approvals WHERE approval_id=%s",
+            (approval.approval_id,),
+        ).fetchone()
+    assert row[0] == "rejected"
+
+
+def test_purge_removes_shared_task_snapshots(runtimes):
+    first, second = runtimes
+    original = first.run_task(user_id="cust_001", message=SMALL)
+    assert second.get_task(original.task_id).task_id == original.task_id
+
+    first.purge_user_data("cust_001")
+
+    with pytest.raises(NotFoundError):
+        second.get_task(original.task_id)
