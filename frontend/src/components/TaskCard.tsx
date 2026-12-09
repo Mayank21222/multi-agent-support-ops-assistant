@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api } from "../api";
+import { ApiError, api, replayApprovalDecision } from "../api";
 import type { TaskView } from "../types";
 import { useToast } from "../hooks/useToast";
 import Pipeline from "./Pipeline";
@@ -60,6 +60,24 @@ export default function TaskCard({ task, onUpdate }: {
   const needsApproval = approval?.status === "pending";
   const needsAnswer = task.status === "waiting_for_clarification";
 
+  function finishDecision(updated: TaskView, replayed: boolean) {
+    setConfirming(false);
+    setNote("");
+    toast.push(
+      decisionMessage(updated, replayed),
+      "success",
+    );
+    onUpdate?.(updated);
+  }
+
+  function decisionMessage(updated: TaskView, replayed: boolean): string {
+    const prefix = replayed
+      ? "This task was handled by an earlier session; it has been rebuilt and "
+      : "";
+    if (updated.status === "rejected") return `${prefix}the refund was rejected; nothing was executed.`;
+    return `${prefix}the decision was applied — task is now ${updated.status.replace(/_/g, " ")}.`;
+  }
+
   async function decide(decision: "approve" | "reject") {
     if (!approval) return;
     setBusy(decision);
@@ -69,17 +87,34 @@ export default function TaskCard({ task, onUpdate }: {
         method: "POST",
         body: JSON.stringify({ decision, decided_by: "Console reviewer", note }),
       });
-      setConfirming(false);
-      setNote("");
-      toast.push(
-        decision === "approve"
-          ? `Approved ${money(approval.amount_inr)} — workflow resumed.`
-          : "Refund rejected; nothing was executed.",
-        "success",
-      );
-      onUpdate?.(updated);
+      finishDecision(updated, false);
     } catch (err) {
-      setError((err as Error).message);
+      // A 404 means this request hit a different serverless instance. The
+      // approval carries a signed token, so rebuild the task and apply the
+      // same decision through the normal gate instead of showing a raw 404.
+      if (err instanceof ApiError && err.status === 404 && approval.resume_token) {
+        try {
+          const updated = await replayApprovalDecision<TaskView>(
+            approval.resume_token,
+            decision,
+            note,
+          );
+          finishDecision(updated, true);
+          return;
+        } catch (replayErr) {
+          setError(
+            `The server no longer had this task, and rebuilding it failed: ${
+              (replayErr as Error).message
+            }`,
+          );
+          return;
+        }
+      }
+      setError(
+        err instanceof ApiError && err.status === 404
+          ? "This approval belongs to an earlier session and has no recovery token. Re-send the request and decide it in the same session, or run the app with Docker for durable storage."
+          : (err as Error).message,
+      );
     } finally {
       setBusy(null);
     }
@@ -89,15 +124,43 @@ export default function TaskCard({ task, onUpdate }: {
     if (!answer.trim()) return;
     setContinuing(true);
     setError(null);
+    const clarification = answer.trim();
     try {
       const updated = await api<TaskView>(`/tasks/${task.task_id}/continue`, {
         method: "POST",
-        body: JSON.stringify({ message: answer.trim(), user_id: task.user_id }),
+        body: JSON.stringify({ message: clarification, user_id: task.user_id }),
       });
       setAnswer("");
       toast.push("Clarification sent.", "success");
       onUpdate?.(updated);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        // The serverless instance that paused this task is gone. A
+        // clarification has not executed anything yet, so replaying the
+        // original request plus the answer as a new task is safe.
+        try {
+          const rebuilt = await api<TaskView>("/tasks", {
+            method: "POST",
+            body: JSON.stringify({
+              user_id: task.user_id,
+              message: `${task.request}\n\nClarification: ${clarification}`,
+              case_id: task.case_id || undefined,
+            }),
+          });
+          setAnswer("");
+          toast.push(
+            "The earlier session had restarted; a new task was created from the original request and your clarification.",
+            "info",
+          );
+          onUpdate?.(rebuilt);
+          return;
+        } catch (rebuildErr) {
+          setError(
+            `The original task is gone and rebuilding it failed: ${(rebuildErr as Error).message}`,
+          );
+          return;
+        }
+      }
       setError((err as Error).message);
     } finally {
       setContinuing(false);
@@ -113,7 +176,11 @@ export default function TaskCard({ task, onUpdate }: {
     try {
       setHistory(await api<Record<string, unknown>>(`/tasks/${task.task_id}/history`));
     } catch (err) {
-      setError((err as Error).message);
+      setError(
+        err instanceof ApiError && err.status === 404
+          ? "Detailed event history is not available for this earlier session. The conversation and decision are still valid."
+          : (err as Error).message,
+      );
     } finally {
       setHistoryBusy(false);
     }
@@ -222,7 +289,7 @@ export default function TaskCard({ task, onUpdate }: {
         <summary>
           <span>Details</span>
           <span className="details-hint">
-            {task.worker ? `${pretty(task.worker)} agent` : pretty(task.route)} ·{" "}
+            {task.worker ? pretty(task.worker).replace(/worker/i, "agent") : pretty(task.route)} ·{" "}
             {task.step_count} of {task.max_steps} steps
           </span>
         </summary>
@@ -289,13 +356,13 @@ export default function TaskCard({ task, onUpdate }: {
           <details className="dev-details">
             <summary>Developer details</summary>
             <p className="muted small">
-              Raw worker output, the memory facts this task used, and the persisted event history.
+              Raw agent output, the memory facts this task used, and the persisted event history.
             </p>
-            <h4>Worker results</h4>
+            <h4>Agent results</h4>
             {task.worker_results.length > 0 ? (
               <Json value={task.worker_results} />
             ) : (
-              <p className="muted small">No worker output recorded.</p>
+              <p className="muted small">No agent output recorded.</p>
             )}
             <h4>Memory used</h4>
             {task.memory_used.length > 0 ? (

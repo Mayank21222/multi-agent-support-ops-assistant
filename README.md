@@ -201,10 +201,10 @@ the graph small makes routing accuracy, state, and failure modes testable.
   the console tab was retired for now.
 - Optional free-tier Google Gemini provider, local Ollama, and a transparent
   fallback wrapper. The provider actually used is always recorded.
-- Optional PostgreSQL checkpointer and ChromaDB memory adapters.
+- Optional ChromaDB memory adapter (disabled by default).
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 85 pytest tests (83 passed, 2 skipped) covering approval safety and expiry,
+- 91 pytest tests (91 passed, 2 skipped) covering approval safety and expiry,
   approval/refund concurrency, memory isolation and pruning, queue leases and
   semantics, routing, guardrails, tools, API contracts, API-key roles, Gemini
   parsing, and the evaluation itself.
@@ -284,7 +284,7 @@ explains the durable variants (Docker, Render, persistent disk/Postgres).
 .venv/bin/python -m pytest
 ```
 
-Expected: `83 passed, 2 skipped`. The suite uses temporary databases and does not touch
+Expected: `91 passed, 2 skipped`. The suite uses temporary databases and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
 or network access is required. `.github/workflows/ci.yml` runs the backend
 correctness lint (ruff `E9`/`F`), pytest, and the console type-check/build on
@@ -335,8 +335,7 @@ All settings are environment variables (see `backend/.env.example`).
 | `MAX_RESULT_RETRIES` | `1` | Bounded retries for malformed worker output. |
 | `MAX_REQUEST_CHARS` | `4000` | Message length cap before the workflow runs. |
 | `DATABASE_PATH` | `var/support_ops.db` | SQLite business data (under `backend/`). |
-| `CHECKPOINT_PATH` | `var/checkpoints.db` | LangGraph checkpoints. |
-| `CHECKPOINT_BACKEND` | `sqlite` | `sqlite` or `postgres`. |
+| `CHECKPOINT_PATH` | `var/checkpoints.db` | LangGraph checkpoints (SQLite). |
 | `QUEUE_BACKEND` | `sqlite` | `sqlite` or `celery`. |
 | `QUEUE_MAX_ATTEMPTS` | `3` | Attempts before dead-letter. |
 | `QUEUE_BACKOFF_BASE_SECONDS` | `1.0` | Exponential base. |
@@ -348,6 +347,7 @@ All settings are environment variables (see `backend/.env.example`).
 | `MEMORY_MAX_FACTS_PER_USER` | `500` | Prune the lowest-value facts beyond this cap. |
 | `API_KEY` | empty | Admin key; empty leaves the demo unauthenticated. |
 | `API_KEYS` | empty | `key` (admin) or `key:reviewer` / `key:operator`, comma-separated. |
+| `APPROVAL_TOKEN_SECRET` | empty | Signs the short-lived recovery token that lets a fresh serverless instance rebuild a paused approval. Falls back to the API key, then a persisted random value. |
 | `ALLOW_IDENTITY_HEADERS` | `true` | Honour `X-User-Id` for scoping in demo mode. |
 | `RATE_LIMIT_PER_MINUTE` | `180` | Per-client in-process limit (`0` disables). |
 | `MAX_REQUEST_BYTES` | `1000000` | Reject oversized request bodies. |
@@ -385,6 +385,9 @@ run.
 | `POST` | `/jobs/run-due` | Process due jobs (local backend). Requires `admin` or `operator`. |
 | `GET` | `/metrics` | In-process counters plus task/job/memory counts. Requires `admin`. |
 | `POST` | `/admin/reconcile` | Expire stale approvals, recover leases, repair approved work. Requires `admin`. |
+| `GET` | `/admin/export` | Download a JSON snapshot of every business table for backup/restore. Requires `admin`. |
+| `POST` | `/admin/restore` | Restore a previously exported snapshot (idempotent, `INSERT OR IGNORE`). Requires `admin`. |
+| `GET` | `/admin/audit` | Recent audit-log entries. Requires `admin`. |
 | `DELETE` | `/admin/users/{user_id}/data` | Purge a user's tasks, memory, approvals and refunds. Requires `admin`. |
 | `POST` | `/evaluate` | Run the fixed task suite and write reports. Requires `admin`. |
 | `GET` | `/health` | Provider, DB, checkpointer, queue, auth mode, and serverless status. |
@@ -640,15 +643,20 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
 ## Limitations
 
 - SQLite is single-writer and intended for a local demo, not multi-node scale.
-  PostgreSQL is available for checkpoints, not for every repository table.
+  Business data and checkpoints both live in SQLite; a serverless instance
+  recovers paused approvals through signed recovery tokens instead of a shared
+  database. A JSON snapshot can be exported (`/admin/export`) and restored
+  (`/admin/restore`) to carry data across cold starts, and every database opens
+  with an integrity check plus a one-generation `.bak` backup.
 - The rule-based provider is a baseline. The local 7B model can misroute; the
   system then falls back or fails safely rather than pretending.
 - The technical worker retrieves fixed KB articles by keyword; it does not
   browse or call a real support platform.
 - Optional API-key auth is built in (`API_KEY` / `API_KEYS=key:role`, sent as
   `X-API-Key`) with `admin`, `reviewer` and `operator` route guards. It is still
-  a shared-key model: keys are not per user, there is no login/session or key
-  rotation UI, and approval is single-reviewer rather than four-eyes.
+  a shared-key model: keys are not per user and there is no login/session or key
+  rotation UI. Segregation of duties is enforced: a requester cannot approve or
+  reject their own approval, and every decision is written to an audit log.
 - The React console has no authentication of its own. `VITE_API_KEY` embeds one
   key in the static bundle, so a public deployment should serve the console
   behind your own auth proxy rather than relying on that key for real data.

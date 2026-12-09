@@ -76,8 +76,6 @@ class Settings(BaseSettings):
     # --- Storage -----------------------------------------------------------
     database_path: str = "var/support_ops.db"
     checkpoint_path: str = "var/checkpoints.db"
-    checkpoint_backend: Literal["sqlite", "postgres"] = "sqlite"
-    postgres_checkpoint_url: str = "postgresql://support:support@localhost:5432/support"
 
     # --- Queue -------------------------------------------------------------
     queue_backend: Literal["sqlite", "celery"] = "sqlite"
@@ -114,6 +112,10 @@ class Settings(BaseSettings):
     # the identity headers then provide scoping, not authentication.
     api_key: str = ""
     api_keys: str = ""
+    # Signs the short-lived approval recovery token used when a serverless
+    # instance loses its SQLite file. Set a long random value outside the demo;
+    # when API keys are configured they are used as the fallback secret.
+    approval_token_secret: str = ""
     # Comma-separated browser origins allowed to call the API. Same-origin
     # Vercel deployments need no entry; the local Vite dev server is included.
     cors_allow_origins: str = "http://localhost:5173,http://127.0.0.1:5173"

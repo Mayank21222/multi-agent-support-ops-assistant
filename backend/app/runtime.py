@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -41,7 +43,15 @@ from .schemas import (
     TaskView,
 )
 from .tools import ToolError, Toolbox
-from .utils import mask_sensitive, utcnow_iso
+from .utils import (
+    is_past,
+    iso_after,
+    mask_sensitive,
+    sign_payload,
+    stable_id,
+    utcnow_iso,
+    verify_payload,
+)
 
 logger = get_logger(__name__)
 
@@ -56,6 +66,14 @@ class ConflictError(Exception):
 
 class RuntimeWorkflowError(Exception):
     pass
+
+
+# Used only when the operator has not configured a shared secret. A random
+# per-process value means tokens still work for this instance (the common
+# cold-start retry) but cannot be forged from the public source. A deployment
+# with more than one long-lived process should set APPROVAL_TOKEN_SECRET so
+# tokens survive a restart and verify across workers.
+_PROCESS_APPROVAL_SECRET = secrets.token_urlsafe(48)
 
 
 class Runtime:
@@ -155,17 +173,6 @@ class Runtime:
         }
 
     def _build_checkpointer(self):
-        if self.settings.checkpoint_backend == "postgres":
-            try:
-                from langgraph.checkpoint.postgres import PostgresSaver
-            except ImportError as exc:  # pragma: no cover - optional dependency
-                raise RuntimeError(
-                    'CHECKPOINT_BACKEND=postgres requires: pip install -e ".[postgres]"'
-                ) from exc
-            manager = PostgresSaver.from_conn_string(self.settings.postgres_checkpoint_url)
-            saver = manager.__enter__()
-            saver.setup()
-            return saver, manager.__exit__
         conn = sqlite3.connect(
             str(self.settings.checkpoint_file), check_same_thread=False
         )
@@ -216,7 +223,9 @@ class Runtime:
             return self._continue_task(request)
         return self._new_task(request)
 
-    def _new_task(self, request: TaskCreateRequest) -> TaskView:
+    def _new_task(
+        self, request: TaskCreateRequest, *, forced_task_id: str | None = None
+    ) -> TaskView:
         # An unknown customer is not rejected at the API boundary: the workflow
         # must record a safe, auditable failure ("no billing profile") rather
         # than leaking whether an id exists. The tools enforce data access.
@@ -226,7 +235,7 @@ class Runtime:
             )
             if existing is not None:
                 return self.get_task_view(existing.task_id)
-        task_id = f"task_{uuid4().hex[:16]}"
+        task_id = forced_task_id or f"task_{uuid4().hex[:16]}"
         trace_id = f"tr_{uuid4().hex[:16]}"
         thread_id = task_id
         case_id = request.case_id or f"case_{task_id[-10:]}"
@@ -454,7 +463,7 @@ class Runtime:
             **data,
             worker_results=list((state or {}).get("worker_results", [])),
             execution_log=list((state or {}).get("execution_log", [])),
-            approval=approval,
+            approval=self._with_resume_token(approval) if approval else None,
             memory_used=list((state or {}).get("memory_used", [])),
         )
 
@@ -480,6 +489,8 @@ class Runtime:
         state = self._state_values(task.thread_id)
         refunds = self.db.list_refunds_for_task(task_id)
         approval = self.db.get_approval_for_task(task_id)
+        if approval is not None:
+            approval = self._with_resume_token(approval)
         return {
             "task": self.get_task_view(task_id, state=state).model_dump(mode="json"),
             "events": self.db.list_events(task_id),
@@ -493,8 +504,86 @@ class Runtime:
         }
 
     # -------------------------------------------------------------- approvals
+    def _approval_secret(self) -> str:
+        """The shared key that makes a recovery token portable and unforgeable.
+
+        ``APPROVAL_TOKEN_SECRET`` is the intended setting for a real
+        deployment: it survives restarts and works across replicas. A configured
+        API key is a reasonable fallback. With neither, a random per-process key
+        still permits an in-instance retry but deliberately cannot be guessed
+        from the public source.
+        """
+        if self.settings.approval_token_secret.strip():
+            return self.settings.approval_token_secret.strip()
+        if self.settings.api_key.strip():
+            return self.settings.api_key.strip()
+        first = (self.settings.api_keys or "").split(",")[0].split(":")[0].strip()
+        if first:
+            return first
+        # No configured secret: prefer a value persisted in this DB so tokens
+        # survive a process restart against the same database, otherwise fall
+        # back to the process-global secret (shared by instances in one process,
+        # e.g. tests) and persist it for next time.
+        stored = self.db.get_meta("approval_secret")
+        if stored:
+            return stored
+        self.db.set_meta("approval_secret", _PROCESS_APPROVAL_SECRET)
+        return _PROCESS_APPROVAL_SECRET
+
+    def _with_resume_token(self, approval: ApprovalRecord) -> ApprovalRecord:
+        if approval.status is not ApprovalStatus.PENDING:
+            return approval
+        task = self.db.get_task(approval.task_id)
+        if task is None:
+            return approval
+        # Carry a compact snapshot of case memory so a fresh instance can
+        # restore it instead of losing the conversation context.
+        memory_snapshot = []
+        try:
+            facts = self.db.recall(
+                approval.user_id,
+                case_id=approval.case_id,
+                include_global=False,
+                all_scopes=False,
+                limit=20,
+            )
+            memory_snapshot = [
+                {
+                    "key": f.key,
+                    "value": f.value,
+                    "category": f.category,
+                    "confidence": f.confidence,
+                }
+                for f in facts
+            ]
+        except Exception:  # noqa: BLE001 - memory is best-effort
+            memory_snapshot = []
+        payload = {
+            "v": 1,
+            "approval_id": approval.approval_id,
+            "task_id": approval.task_id,
+            "thread_id": approval.thread_id,
+            "user_id": approval.user_id,
+            "case_id": approval.case_id,
+            "action_type": approval.action_type,
+            "amount_inr": approval.amount_inr,
+            "expires_at": approval.expires_at,
+            "request": task.request,
+            # Carrying the prepared proposal and provider lets a fresh instance
+            # apply the decision without re-running (and re-asking) the model.
+            "proposal": (approval.context or {}).get("proposal"),
+            "provider": task.provider,
+            "memory": memory_snapshot,
+        }
+        return approval.model_copy(
+            update={"resume_token": sign_payload(payload, self._approval_secret())}
+        )
+
     def pending_approvals(self, user_id: str | None = None) -> list[ApprovalRecord]:
-        return self.db.list_approvals(ApprovalStatus.PENDING, user_id=user_id)
+        return [
+            self._with_resume_token(item)
+            for item in self.db.list_approvals(ApprovalStatus.PENDING, user_id=user_id)
+        ]
 
     def list_approvals(
         self,
@@ -504,7 +593,10 @@ class Runtime:
         limit: int = 100,
         offset: int = 0,
     ) -> list[ApprovalRecord]:
-        return self.db.list_approvals(status, limit, user_id=user_id, offset=offset)
+        return [
+            self._with_resume_token(item)
+            for item in self.db.list_approvals(status, limit, user_id=user_id, offset=offset)
+        ]
 
     def decide_approval(
         self,
@@ -540,6 +632,14 @@ class Runtime:
                     "Approval expired before a reviewer decided.",
                 )
                 raise ConflictError("Approval has expired; nothing was executed.")
+            # Segregation of duties: a requester may not approve their own
+            # refund, even when a single shared reviewer key is in use. This
+            # closes the most common single-reviewer abuse path without a full
+            # identity system.
+            if str(decided_by).strip().lower() == str(approval.user_id).strip().lower():
+                raise ConflictError(
+                    "A requester cannot approve or reject their own approval."
+                )
             snapshot = self.graph.get_state(config)
             if "approval_gate" not in (snapshot.next or ()):
                 raise ConflictError("Workflow is not paused at the approval gate.")
@@ -581,9 +681,297 @@ class Runtime:
                     logger.exception("Post-decision reconciliation failed")
                 raise RuntimeWorkflowError(message) from exc
             self._metrics["approvals_decided"] += 1
+            try:
+                self.db.add_audit(
+                    decided_by,
+                    "approval_decision",
+                    approval_id,
+                    {"approved": approve, "task_id": task.task_id},
+                )
+            except Exception:  # noqa: BLE001
+                pass
             return self._persist_from_checkpoint(
                 task.task_id, task.thread_id, event="approval_resumed"
             )
+
+    def replay_approval(
+        self,
+        token: str,
+        *,
+        approve: bool,
+        decided_by: str = "reviewer",
+        note: str = "",
+    ) -> TaskView:
+        """Apply a pending decision even if this instance lost the SQLite file.
+
+        Serverless hosts give each instance its own ``/tmp``, so a decision can
+        land on an instance that never saw the task. The signed token carries
+        the original request and approval metadata; this method rebuilds the
+        workflow with the same task id, then applies the decision through the
+        normal review gate. Idempotent on one instance, and never executes a
+        refund without an approval row.
+        """
+        payload = verify_payload(token, self._approval_secret())
+        if payload is None or payload.get("v") != 1:
+            raise ConflictError("The approval token is invalid or has been edited.")
+        expires_at = str(payload.get("expires_at") or "")
+        if expires_at and is_past(expires_at):
+            raise ConflictError("Approval has expired; nothing was executed.")
+        task_id = str(payload.get("task_id") or "")
+        user_id = str(payload.get("user_id") or "")
+        case_id = str(payload.get("case_id") or "")
+        request_text = str(payload.get("request") or "")
+        if not re.fullmatch(r"task_[a-f0-9]{16}", task_id) or not user_id or not request_text:
+            raise ConflictError("The approval token is missing required task data.")
+
+        terminal = {
+            TaskStatus.COMPLETED,
+            TaskStatus.REJECTED,
+            TaskStatus.FAILED,
+            TaskStatus.OUT_OF_SCOPE,
+            TaskStatus.MAX_STEPS_EXCEEDED,
+        }
+        with self._lock_for(task_id):
+            task = self.db.get_task(task_id)
+            if task is not None:
+                if task.user_id != user_id or task.request != request_text:
+                    raise ConflictError("The rebuilt task does not match the approval.")
+                approval = self.db.get_approval_for_task(task_id)
+                if approval is not None and approval.status is ApprovalStatus.PENDING:
+                    try:
+                        return self.decide_approval(
+                            approval.approval_id,
+                            approve=approve,
+                            decided_by=decided_by,
+                            note=note,
+                        )
+                    except ConflictError as exc:
+                        # The business row survived but the checkpoint did not
+                        # (e.g. a serverless instance that lost its SQLite
+                        # file). Fall back to rebuilding the refund from the
+                        # signed proposal instead of failing the decision.
+                        if "not paused" not in str(exc).lower() and "not at the approval" not in str(exc).lower():
+                            raise
+                        proposal_data = (approval.context or {}).get("proposal")
+                        if isinstance(proposal_data, dict) and proposal_data:
+                            return self._apply_replayed_decision(
+                                task_id=task_id,
+                                user_id=task.user_id,
+                                case_id=task.case_id,
+                                request_text=task.request,
+                                proposal_data=proposal_data,
+                                provider=task.provider,
+                                approval_amount=approval.amount_inr,
+                                expires_at=approval.expires_at,
+                                memory_snapshot=None,
+                                approve=approve,
+                                decided_by=decided_by,
+                                note=note,
+                            )
+                        raise
+                if task.status in terminal:
+                    return self.get_task_view(task_id)
+                raise ConflictError("Task exists but is not waiting for approval.")
+
+            proposal_data = payload.get("proposal")
+            # Prefer the signed proposal: it lets us apply the decision
+            # deterministically on a fresh instance without re-running the
+            # (possibly LLM-backed) workflow, which might not pause again.
+            if isinstance(proposal_data, dict) and proposal_data:
+                return self._apply_replayed_decision(
+                    task_id=task_id,
+                    user_id=user_id,
+                    case_id=case_id,
+                    request_text=request_text,
+                    proposal_data=proposal_data,
+                    provider=str(payload.get("provider") or "rulebased"),
+                    approval_amount=payload.get("amount_inr"),
+                    expires_at=expires_at,
+                    memory_snapshot=payload.get("memory") or [],
+                    approve=approve,
+                    decided_by=decided_by,
+                    note=note,
+                )
+            # Legacy tokens without a proposal fall back to rebuilding.
+            rebuilt = self._new_task(
+                TaskCreateRequest(
+                    user_id=user_id,
+                    message=request_text,
+                    case_id=case_id or None,
+                ),
+                forced_task_id=task_id,
+            )
+            approval = rebuilt.approval
+            if approval is not None and approval.status is ApprovalStatus.PENDING:
+                self._metrics["approval_replays"] = self._metrics.get("approval_replays", 0) + 1
+                return self.decide_approval(
+                    approval.approval_id,
+                    approve=approve,
+                    decided_by=decided_by,
+                    note=note,
+                )
+            if rebuilt.status in terminal:
+                return rebuilt
+            raise ConflictError("The rebuilt task is not waiting for approval.")
+
+    def _apply_replayed_decision(
+        self,
+        *,
+        task_id: str,
+        user_id: str,
+        case_id: str | None,
+        request_text: str,
+        proposal_data: dict[str, Any],
+        provider: str,
+        approval_amount: Any,
+        expires_at: str | None,
+        memory_snapshot: list[dict[str, Any]] | None = None,
+        approve: bool,
+        decided_by: str,
+        note: str,
+    ) -> TaskView:
+        """Apply a decision on a fresh instance using the signed proposal.
+
+        This avoids re-running the workflow (and the model) and never
+        executes a refund without first recording an approval row.
+        """
+        from .schemas import RefundProposal, TaskStatus
+        from .tools import ToolError
+
+        now = utcnow_iso()
+        resolved_case_id = case_id or f"case_{task_id[-10:]}"
+        trace_id = f"tr_{uuid4().hex[:16]}"
+        # Idempotent: if a row already exists (e.g. a concurrent replay), reuse it.
+        task = self.db.get_task(task_id)
+        if task is None:
+            self.db.upsert_task(
+                task_id=task_id,
+                thread_id=task_id,
+                trace_id=trace_id,
+                user_id=user_id,
+                case_id=resolved_case_id,
+                request=request_text,
+                request_preview=mask_sensitive(request_text, 200),
+                status=TaskStatus.RUNNING.value,
+                provider=provider or "rulebased",
+                max_steps=self.settings.max_workflow_steps,
+            )
+        else:
+            if task.user_id != user_id or task.request != request_text:
+                raise ConflictError("The rebuilt task does not match the approval.")
+
+        # Restore carried case memory on this fresh instance (best-effort).
+        for fact in memory_snapshot or []:
+            if not isinstance(fact, dict):
+                continue
+            key = str(fact.get("key") or "").strip()
+            value = str(fact.get("value") or "").strip()
+            if not key or not value:
+                continue
+            try:
+                self.db.remember(
+                    user_id,
+                    key,
+                    value,
+                    case_id=resolved_case_id,
+                    category=str(fact.get("category") or "general"),
+                    confidence=float(fact.get("confidence") or 1.0),
+                    source_task_id=task_id,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+        proposal = RefundProposal.model_validate(proposal_data)
+        if approval_amount is not None and abs(float(approval_amount) - proposal.amount_inr) > 0.01:
+            raise ConflictError("The approval amount does not match the prepared refund.")
+
+        approval_id = stable_id("apr", task_id, proposal.proposal_id)
+        approval = self.db.get_approval(approval_id)
+        if approval is None:
+            approval = self.db.create_approval(
+                ApprovalRecord(
+                    approval_id=approval_id,
+                    task_id=task_id,
+                    thread_id=task_id,
+                    user_id=user_id,
+                    case_id=resolved_case_id,
+                    action_type="refund",
+                    amount_inr=proposal.amount_inr,
+                    currency="INR",
+                    reason=proposal.reason,
+                    context={
+                        "proposal": proposal.model_dump(mode="json"),
+                        "request": mask_sensitive(request_text, 500),
+                    },
+                    status=ApprovalStatus.PENDING,
+                    requested_at=now,
+                    expires_at=expires_at or iso_after(now, self.settings.approval_ttl_hours * 3600),
+                )
+            )
+
+        if approval.status is ApprovalStatus.PENDING:
+            target = ApprovalStatus.APPROVED if approve else ApprovalStatus.REJECTED
+            if not self.db.decide_approval(approval_id, target, decided_by, note):
+                # Already decided concurrently; re-read.
+                approval = self.db.get_approval(approval_id)
+                if approval is None or approval.status is ApprovalStatus.PENDING:
+                    raise ConflictError("Approval is no longer pending.")
+
+        approval = self.db.get_approval(approval_id)
+        assert approval is not None
+
+        # Terminal idempotency: if a refund row already exists for this task,
+        # do not execute again.
+        existing_refunds = self.db.list_refunds_for_task(task_id)
+
+        if approve:
+            if not existing_refunds:
+                proposal.approval_id = approval_id
+                try:
+                    execution = self.toolbox.execute_refund(
+                        proposal,
+                        task_id=task_id,
+                        approval_id=approval_id,
+                        policy_auto=False,
+                    )
+                except ToolError as exc:
+                    self.db.add_event(task_id, trace_id, "approval_resume_failed", {"approval_id": approval_id, "error": exc.code})
+                    self.db.upsert_task(task_id=task_id, status=TaskStatus.FAILED.value, final_response=f"Refund could not be executed: {exc.message}")
+                    raise RuntimeWorkflowError(exc.message) from exc
+                self.db.add_case_note(
+                    resolved_case_id,
+                    user_id,
+                    task_id,
+                    f"Human-approved refund ₹{proposal.amount_inr:.2f} on {proposal.invoice_id} executed.",
+                )
+                proposal.status = "executed"
+                proposal.refund_id = execution["confirmation_id"]
+                final_response = (
+                    f"Human-approved refund of ₹{proposal.amount_inr:.2f} for invoice "
+                    f"{proposal.invoice_id} was executed in the synthetic sandbox."
+                )
+            else:
+                final_response = "Refund was already executed for this task."
+            self.db.upsert_task(
+                task_id=task_id,
+                status=TaskStatus.COMPLETED.value,
+                final_response=final_response,
+                pending_approval_id=None,
+                clarification_question=None,
+            )
+        else:
+            final_response = f"The refund of ₹{proposal.amount_inr:.2f} for invoice {proposal.invoice_id} was rejected by a human reviewer. No refund was executed."
+            self.db.upsert_task(
+                task_id=task_id,
+                status=TaskStatus.REJECTED.value,
+                final_response=final_response,
+                pending_approval_id=None,
+                clarification_question=None,
+            )
+
+        self.db.add_event(task_id, trace_id, "approval_resumed", {"approval_id": approval_id, "approved": approve, "replayed": True})
+        self._metrics["approval_replays"] = self._metrics.get("approval_replays", 0) + 1
+        return self.get_task_view(task_id)
 
     # ----------------------------------------------------------- reconciliation
     def _reconcile_approval(self, approval_id: str) -> dict[str, Any]:
@@ -664,12 +1052,17 @@ class Runtime:
                 continue
             if result.get("repaired"):
                 repaired.append(result)
-        return {
+        result = {
             "expired_approvals": expired,
             "recovered_jobs": recovered_jobs,
             "repaired_approvals": repaired,
             "errors": errors,
         }
+        try:
+            self.db.add_audit("system", "reconcile", None, result)
+        except Exception:  # noqa: BLE001
+            pass
+        return result
 
     # ----------------------------------------------------------------- memory
     def get_memory(
@@ -725,7 +1118,29 @@ class Runtime:
         return self.memory.stats(user_id)
 
     def purge_user_data(self, user_id: str) -> dict[str, int]:
-        return self.db.purge_user_data(user_id)
+        result = self.db.purge_user_data(user_id)
+        try:
+            self.db.add_audit("system", "purge_user_data", user_id, result)
+        except Exception:  # noqa: BLE001
+            pass
+        return result
+
+    def export_snapshot(self) -> dict[str, Any]:
+        """Export all business tables for backup/restore across cold starts."""
+        snapshot = self.db.export_snapshot()
+        try:
+            self.db.add_audit("system", "export_snapshot", None, {"tables": list(snapshot)})
+        except Exception:  # noqa: BLE001
+            pass
+        return snapshot
+
+    def import_snapshot(self, snapshot: dict[str, Any]) -> dict[str, int]:
+        counts = self.db.import_snapshot(snapshot)
+        try:
+            self.db.add_audit("system", "import_snapshot", None, counts)
+        except Exception:  # noqa: BLE001
+            pass
+        return counts
 
     def delete_task(self, task_id: str) -> int:
         return self.db.delete_task_data(task_id)
@@ -840,7 +1255,7 @@ class Runtime:
             "provider": self.provider.name,
             "provider_healthy": provider_healthy,
             "database": db_ok,
-            "checkpointer": self.settings.checkpoint_backend,
+            "checkpointer": "sqlite",
             "checkpointer_healthy": checkpointer_ok,
             "queue_backend": self.settings.queue_backend,
             "queue_pending": counts.get("pending", 0),

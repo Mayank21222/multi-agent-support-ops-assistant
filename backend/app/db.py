@@ -87,6 +87,12 @@ CREATE TABLE IF NOT EXISTS memory_facts (
 );
 CREATE INDEX IF NOT EXISTS idx_memory_user ON memory_facts(user_id, scope);
 
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS memory_fact_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT NOT NULL,
@@ -182,6 +188,16 @@ CREATE TABLE IF NOT EXISTS job_attempts (
     finished_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_attempts_job ON job_attempts(job_id, attempt_number);
+
+CREATE TABLE IF NOT EXISTS audit_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT,
+    detail TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at DESC);
 """
 
 
@@ -218,11 +234,42 @@ class Database:
         finally:
             conn.close()
 
+    def get_meta(self, key: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM app_meta WHERE key=?", (key,)
+            ).fetchone()
+        return str(row["value"]) if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._write_lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_meta (key, value, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                """,
+                (key, value, utcnow_iso()),
+            )
+
     def initialize(self) -> None:
+        # Keep a one-generation backup before touching the schema so a failed
+        # migration does not destroy the only copy of a demo database.
+        try:
+            if self.path.exists() and self.path.stat().st_size > 0:
+                backup = self.path.with_suffix(self.path.suffix + ".bak")
+                import shutil
+
+                shutil.copy2(self.path, backup)
+        except OSError:
+            pass
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
             self._migrate(conn)
+            # Fail loudly on corruption instead of serving partial data.
+            integrity = conn.execute("PRAGMA integrity_check").fetchone()
+            if integrity is None or str(integrity[0]).lower() != "ok":
+                raise RuntimeError(f"SQLite integrity check failed: {integrity}")
 
     @staticmethod
     def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
@@ -413,6 +460,87 @@ class Database:
                 " VALUES (?, ?, ?, ?, ?)",
                 (task_id, trace_id, event, json.dumps(payload or {}, default=str), utcnow_iso()),
             )
+
+    def add_audit(self, actor: str, action: str, target: str | None = None, detail: dict[str, Any] | None = None) -> None:
+        with self._write_lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO audit_events (actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?)",
+                (actor, action, target, json.dumps(detail or {}, default=str), utcnow_iso()),
+            )
+
+    def list_audit(self, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM audit_events ORDER BY id DESC LIMIT ? OFFSET ?",
+                (limit, max(0, offset)),
+            ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "actor": row["actor"],
+                "action": row["action"],
+                "target": row["target"],
+                "detail": _json_load(row["detail"]),
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
+
+    def export_snapshot(self) -> dict[str, Any]:
+        """Return a JSON-serialisable snapshot of all business tables."""
+        with self._connect() as conn:
+            def rows(table: str) -> list[dict[str, Any]]:
+                return [dict(r) for r in conn.execute(f"SELECT * FROM {table}").fetchall()]
+            return {
+                "tasks": rows("tasks"),
+                "task_events": rows("task_events"),
+                "memory_facts": rows("memory_facts"),
+                "memory_fact_history": rows("memory_fact_history"),
+                "approvals": rows("approvals"),
+                "refunds": rows("refunds"),
+                "case_notes": rows("case_notes"),
+                "jobs": rows("jobs"),
+                "job_attempts": rows("job_attempts"),
+                "app_meta": rows("app_meta"),
+            }
+
+    def import_snapshot(self, snapshot: dict[str, Any]) -> dict[str, int]:
+        """Best-effort restore of a previously exported snapshot."""
+        counts: dict[str, int] = {}
+        with self._write_lock, self._connect() as conn:
+            for table, rows in (snapshot or {}).items():
+                if not isinstance(rows, list) or not rows:
+                    counts[table] = 0
+                    continue
+                if table not in {
+                    "tasks",
+                    "task_events",
+                    "memory_facts",
+                    "memory_fact_history",
+                    "approvals",
+                    "refunds",
+                    "case_notes",
+                    "jobs",
+                    "job_attempts",
+                    "app_meta",
+                }:
+                    counts[table] = 0
+                    continue
+                cols = [k for k in rows[0].keys()]
+                placeholders = ", ".join("?" for _ in cols)
+                colnames = ", ".join(cols)
+                inserted = 0
+                for row in rows:
+                    try:
+                        conn.execute(
+                            f"INSERT OR IGNORE INTO {table} ({colnames}) VALUES ({placeholders})",
+                            [row.get(c) for c in cols],
+                        )
+                        inserted += 1
+                    except sqlite3.Error:
+                        pass
+                counts[table] = inserted
+        return counts
 
     def list_events(self, task_id: str, limit: int = 500, offset: int = 0) -> list[dict[str, Any]]:
         with self._connect() as conn:

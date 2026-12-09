@@ -228,7 +228,7 @@ broker can deliver a message more than once.
 
 1. Replace shared API keys with an identity provider, per-user sessions and
    four-eyes approval for high-value actions.
-2. Move all repositories to PostgreSQL for multi-process deployments.
+2. Move from SQLite to a shared database for multi-process deployments.
 3. Add a real ticket/CRM adapter behind the same tool interface.
 4. Add property-based tests for refund arithmetic and approval state machines.
 5. Run the full Ollama suite in CI with a pinned model and record variance
@@ -247,7 +247,7 @@ Browser (untrusted)
 Edge / static host ──/api/*──▶ FastAPI (trusted) ──▶ Runtime ──▶ Graph / Queue
    │                                                          │
    └──/*──▶ React bundle (no secrets)                          ├─▶ SQLite (business data)
-                                                               ├─▶ SQLite/Postgres (checkpoints)
+                                                               ├─▶ SQLite (checkpoints)
                                                                └─▶ Provider (Gemini / Ollama / rule-based)
 ```
 
@@ -303,7 +303,10 @@ cannot execute a refund.
 ### Non-functional decisions
 
 - **Durability:** SQLite in WAL mode, `busy_timeout=30s`, writes serialised by a
-  lock; LangGraph checkpoints are a separate file keyed by `thread_id`.
+  lock; LangGraph checkpoints are a separate file keyed by `thread_id`. A paused
+  approval also carries a signed, short-lived recovery token so a cold start on
+  a different serverless instance can rebuild the task and apply the reviewer's
+  decision without re-running the (possibly LLM-backed) workflow.
 - **Idempotency:** refund ids and job ids are derived from stable inputs, so a
   replay returns the existing row instead of duplicating a side effect.
 - **Honesty:** `/health` reports the provider actually in use, whether it is

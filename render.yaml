@@ -1,14 +1,9 @@
-# Optional split deployment: API on Render, static React console on Vercel or
-# any static host (set VITE_API_BASE to this service's URL when building).
-# Render free instances have ephemeral local storage, so SQLite data and pending
-# approvals do not survive a redeploy/restart. Use a paid disk or PostgreSQL for
-# durable operation. Set GEMINI_API_KEY in the Render dashboard (sync: false).
 services:
   - type: web
     name: support-ops-api
-    runtime: docker
-    dockerContext: ./backend
+    env: docker
     dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
     healthCheckPath: /health
     envVars:
       - key: LLM_PROVIDER
@@ -17,13 +12,19 @@ services:
         value: gemini-2.5-flash
       - key: GEMINI_API_KEY
         sync: false
+      - key: APPROVAL_TOKEN_SECRET
+        sync: false
+      - key: API_KEY
+        sync: false
       - key: DATABASE_PATH
-        value: var/support_ops.db
+        value: /app/var/db.sqlite
       - key: CHECKPOINT_PATH
-        value: var/checkpoints.db
-      - key: QUEUE_BACKEND
-        value: sqlite
+        value: /app/var/cp.sqlite
       - key: QUEUE_START_WORKER
         value: "true"
-      - key: LOG_JSON
-        value: "true"
+      - key: CORS_ALLOW_ORIGINS
+        value: "*"
+    disk:
+      name: support-ops-data
+      mountPath: /app/var
+      sizeGB: 1

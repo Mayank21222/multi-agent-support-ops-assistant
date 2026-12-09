@@ -132,6 +132,61 @@ def test_rejected_refund_cannot_be_forced_by_second_request(runtime):
     assert runtime.db.list_refunds("cust_001") == []
 
 
+def test_approval_token_rebuilds_lost_serverless_instance(tmp_path):
+    from app.config import Settings
+    from app.runtime import Runtime
+
+    first = Runtime(
+        Settings(
+                database_path=str(tmp_path / "first" / "db.sqlite"),
+            checkpoint_path=str(tmp_path / "first" / "cp.sqlite"),
+            llm_provider="rulebased",
+            queue_start_worker=False,
+        ),
+        start_worker=False,
+    )
+    try:
+        view = first.run_task(user_id="cust_001", message=HIGH)
+        token = view.approval.resume_token
+        assert token
+        assert view.status.value == "waiting_for_approval"
+    finally:
+        first.close()
+
+    # A different database and checkpoint directory, as a second serverless
+    # instance would have. The signed token is the only shared state.
+    second = Runtime(
+        Settings(
+                database_path=str(tmp_path / "second" / "db.sqlite"),
+            checkpoint_path=str(tmp_path / "second" / "cp.sqlite"),
+            llm_provider="rulebased",
+            queue_start_worker=False,
+        ),
+        start_worker=False,
+    )
+    try:
+        resumed = second.replay_approval(token, approve=True, decided_by="pytest")
+        assert resumed.task_id == view.task_id
+        assert resumed.status.value == "completed"
+        refunds = second.db.list_refunds("cust_001")
+        assert len(refunds) == 1
+        assert refunds[0]["task_id"] == view.task_id
+        # Replaying the same token on the same instance is idempotent.
+        again = second.replay_approval(token, approve=True, decided_by="pytest")
+        assert again.status.value == "completed"
+        assert len(second.db.list_refunds("cust_001")) == 1
+    finally:
+        second.close()
+
+
+def test_tampered_approval_token_is_rejected(runtime):
+    view = runtime.run_task(user_id="cust_001", message=HIGH)
+    token = view.approval.resume_token
+    assert token
+    with pytest.raises(ConflictError):
+        runtime.replay_approval(f"{token}x", approve=True)
+
+
 def test_pending_approval_survives_process_restart(settings):
     from app.runtime import Runtime
 
@@ -155,6 +210,27 @@ def test_pending_approval_survives_process_restart(settings):
         assert second.db.list_refunds("cust_001") == []
 
         resumed = second.decide_approval(approval_id, approve=True, decided_by="restart-test")
+        assert resumed.status.value == "completed"
+        assert len(second.db.list_refunds("cust_001")) == 1
+    finally:
+        second.close()
+
+
+def test_approval_token_survives_process_restart(settings):
+    from app.runtime import Runtime
+
+    first = Runtime(settings, start_worker=False)
+    try:
+        view = first.run_task(user_id="cust_001", message=HIGH)
+        token = view.approval.resume_token
+        assert token
+    finally:
+        first.close()
+
+    # Same DB, new process: the persisted secret keeps the token valid.
+    second = Runtime(settings, start_worker=False)
+    try:
+        resumed = second.replay_approval(token, approve=True, decided_by="restart-test")
         assert resumed.status.value == "completed"
         assert len(second.db.list_refunds("cust_001")) == 1
     finally:

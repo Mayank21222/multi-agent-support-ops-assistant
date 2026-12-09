@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../api";
-import type { Approval } from "../types";
+import { ApiError, api, replayApprovalDecision } from "../api";
+import type { Approval, TaskView } from "../types";
 import { useToast } from "../hooks/useToast";
 import {
   Card,
@@ -26,11 +26,14 @@ type ApprovalContext = {
 
 export default function Approvals({
   onDecided,
+  onTask,
   active = true,
   refreshSignal = 0,
   knownApprovals = [],
 }: {
   onDecided?: () => void;
+  /** Merge the returned task into the conversation, even if Refresh cannot. */
+  onTask?: (task: TaskView) => void;
   /** Re-fetch when the tab becomes visible; the panel itself stays mounted. */
   active?: boolean;
   /** Global Refresh counter shared by every tab. */
@@ -76,38 +79,69 @@ export default function Approvals({
     if (active || signalChanged) void load();
   }, [load, active, refreshSignal]);
 
+  function applyResult(task: TaskView, replayed: boolean, decidedId: string) {
+    setConfirming(null);
+    // The list is a local cache as well as a server projection. Drop the
+    // decided row immediately so a cold server cannot keep showing it.
+    setPending((current) => current.filter((item) => item.approval_id !== decidedId));
+    setNotes((current) => {
+      const next = { ...current };
+      delete next[decidedId];
+      return next;
+    });
+    const prefix = replayed
+      ? "This task was handled by an earlier session; it has been rebuilt and "
+      : "";
+    const message =
+      task.status === "rejected"
+        ? `${prefix}Rejected — no refund was executed.`
+        : `${prefix}Decision applied — the task is now ${task.status.replace(/_/g, " ")}.`;
+    setFlash(message);
+    toast.push(message, "success");
+    onTask?.(task);
+    if (onDecided) onDecided();
+    else void load();
+  }
+
   async function decide(approval: Approval, decision: "approve" | "reject") {
     setBusy(approval.approval_id);
     setError(null);
     setFlash(null);
+    const note = notes[approval.approval_id] ?? "";
     try {
-      const task = await api<{ status: string }>(
-        `/approvals/${approval.approval_id}/decision`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            decision,
-            decided_by: "Console reviewer",
-            note: notes[approval.approval_id] ?? "",
-          }),
-        },
-      );
-      setConfirming(null);
-      setNotes((current) => {
-        const next = { ...current };
-        delete next[approval.approval_id];
-        return next;
+      const task = await api<TaskView>(`/approvals/${approval.approval_id}/decision`, {
+        method: "POST",
+        body: JSON.stringify({
+          decision,
+          decided_by: "Console reviewer",
+          note,
+        }),
       });
-      const message =
-        decision === "approve"
-          ? `Approved ${money(approval.amount_inr)} — the task is now ${task.status.replace(/_/g, " ")}.`
-          : "Rejected — no refund was executed.";
-      setFlash(message);
-      toast.push(message, "success");
-      if (onDecided) onDecided();
-      else await load();
+      applyResult(task, false, approval.approval_id);
     } catch (err) {
-      setError((err as Error).message);
+      if (err instanceof ApiError && err.status === 404 && approval.resume_token) {
+        try {
+          const task = await replayApprovalDecision<TaskView>(
+            approval.resume_token,
+            decision,
+            note,
+          );
+          applyResult(task, true, approval.approval_id);
+          return;
+        } catch (replayErr) {
+          setError(
+            `The server no longer had this approval, and rebuilding it failed: ${
+              (replayErr as Error).message
+            }`,
+          );
+          return;
+        }
+      }
+      setError(
+        err instanceof ApiError && err.status === 404
+          ? "This approval belongs to an earlier session and has no recovery token. Re-send the request and decide it in the same session, or run the app with Docker for durable storage."
+          : (err as Error).message,
+      );
     } finally {
       setBusy(null);
     }

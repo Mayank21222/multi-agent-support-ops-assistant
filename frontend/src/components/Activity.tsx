@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api";
+import { ApiError, api } from "../api";
 import type { Approval, TaskRecord, TaskView } from "../types";
 import { IconChevron } from "../icons";
 import {
@@ -178,12 +178,24 @@ export default function Activity({
   async function open(item: FeedItem) {
     if (!onOpenTask) return;
     const taskId = item.kind === "request" ? item.task.task_id : item.approval.task_id;
+    // The conversation in this browser already holds the full task. Prefer it,
+    // because a serverless cold start legitimately no longer has the row.
+    const local = knownRef.current.find((task) => task.task_id === taskId);
+    if (local) {
+      setError(null);
+      onOpenTask(local);
+      return;
+    }
     setOpening(item.id);
     setError(null);
     try {
       onOpenTask(await api<TaskView>(`/tasks/${taskId}`));
     } catch (err) {
-      setError((err as Error).message);
+      setError(
+        err instanceof ApiError && err.status === 404
+          ? "This task belonged to an earlier session that has since restarted. Its saved conversation is still in the New request tab; run with Docker or a persistent database for durable server history."
+          : (err as Error).message,
+      );
     } finally {
       setOpening(null);
     }
@@ -248,7 +260,7 @@ export default function Activity({
                 </span>
                 <span className="muted small activity-meta">
                   {item.kind === "request"
-                    ? [item.task.user_id, item.task.route?.replace(/_/g, " "), item.task.worker]
+                    ? [item.task.user_id, item.task.route?.replace(/_/g, " "), item.task.worker?.replace(/_/g, " ").replace(/worker/i, "agent")]
                         .filter(Boolean)
                         .join(" · ")
                     : [

@@ -1,52 +1,46 @@
+version: "3.9"
+
 services:
   api:
-    build: ./backend
-    command:
-      - uvicorn
-      - app.main:create_app
-      - --factory
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8000"
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
     ports:
       - "8000:8000"
     environment:
       LLM_PROVIDER: ${LLM_PROVIDER:-rulebased}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
-      DATABASE_PATH: /app/var/support_ops.db
-      CHECKPOINT_PATH: /app/var/checkpoints.db
-      QUEUE_BACKEND: sqlite
-      LOG_JSON: "true"
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+      APPROVAL_TOKEN_SECRET: ${APPROVAL_TOKEN_SECRET:-}
+      API_KEY: ${API_KEY:-}
+      API_KEYS: ${API_KEYS:-}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:3000}
+      DATABASE_PATH: /app/var/db.sqlite
+      CHECKPOINT_PATH: /app/var/cp.sqlite
+      QUEUE_START_WORKER: "true"
     volumes:
-      - support-data:/app/var
+      - support_ops_var:/app/var
       - ./reports:/app/reports
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()"]
       interval: 10s
       timeout: 5s
-      retries: 6
-      start_period: 15s
+      retries: 5
+      start_period: 10s
     restart: unless-stopped
 
-  # Static React console. Build it first with `make web-build`, then serve it
-  # on http://localhost:3000 with /api proxied to the API service.
   web:
-    image: nginx:alpine
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE: ${VITE_API_BASE:-}
     ports:
       - "3000:80"
-    volumes:
-      - ./frontend/dist:/usr/share/nginx/html:ro
-      - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
       api:
         condition: service_healthy
@@ -66,5 +60,5 @@ services:
     restart: unless-stopped
 
 volumes:
-  support-data:
+  support_ops_var:
   ollama:

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { clearSession, loadSession, saveSession } from "./session";
+import { clearSession, saveSession } from "./session";
+import type { StoredSession } from "./session";
 import type { Approval, Health, TaskView } from "./types";
 import Sidebar from "./components/Sidebar";
 import { Spinner, relativeTime } from "./components/ui";
@@ -36,9 +37,10 @@ const SECTIONS: Record<Tab, { title: string; description: string }> = {
 
 const TAB_IDS = Object.keys(SECTIONS) as Tab[];
 
-// Read the saved conversation once, before the console mounts, so every piece
-// of state starts from the same snapshot.
-const RESTORED = loadSession();
+// A full page load (browser refresh) always starts a brand-new session: nothing
+// is restored from a previous visit, so activity, approvals and the conversation
+// are cleared instead of carried over. The in-app Refresh button still syncs.
+const RESTORED: StoredSession | null = null;
 
 /** Retired sections keep their old links working. */
 const LEGACY_TABS: Record<string, Tab> = {
@@ -262,6 +264,9 @@ function Console() {
   }, [applyTask, refresh, toast]);
 
   useEffect(() => {
+    // A browser refresh starts a new session: drop any conversation saved by a
+    // previous visit before syncing, so nothing created earlier is shown.
+    clearSession();
     void refresh();
     // Background sync only while the page is visible; returning to the tab
     // syncs immediately, so time away never leaves stale data on screen.
@@ -355,6 +360,10 @@ function Console() {
             knownApprovals={thread
               .filter((item) => item.status === "waiting_for_approval" && item.approval?.status === "pending")
               .map((item) => item.approval as Approval)}
+            onTask={(next) => {
+              applyTask(next);
+              void refresh();
+            }}
             onDecided={() => {
               setRefreshSignal((current) => current + 1);
               void refresh();
@@ -458,26 +467,6 @@ function Console() {
             </div>
           )}
 
-          {health?.serverless && (
-            <div className="banner banner-warn" role="alert">
-              <IconAlert size={16} />
-              <span>
-                <strong>Serverless demo.</strong> Tasks, approvals and memory live in this function
-                instance and reset on a cold start. Run the app with Docker or a persistent database
-                for durable use.
-              </span>
-            </div>
-          )}
-
-          {health?.auth_mode === "demo" && (
-            <div className="banner banner-warn" role="alert">
-              <IconAlert size={16} />
-              <span>
-                <strong>No API key configured.</strong> Identity headers only scope data; they do not
-                authenticate anyone. Do not enter real customer data.
-              </span>
-            </div>
-          )}
 
           {TAB_IDS.map((t) => {
             if (!activated.has(t)) return null;
@@ -503,7 +492,7 @@ function Console() {
               refunds are synthetic.
             </span>
             <span>
-              Conversation saved in this browser — reload restores it · Refresh only syncs every tab ·
+              A browser refresh starts a new session · Refresh only syncs every tab ·
               New session clears it.
             </span>
           </footer>

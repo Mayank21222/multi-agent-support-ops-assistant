@@ -147,24 +147,7 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
                   ) : null}
                 </dd>
               </div>
-              <div>
-                <dt>Auth</dt>
-                <dd>
-                  {health.auth_mode === "api_key" ? "API key + roles" : "demo (no auth)"}
-                </dd>
-              </div>
-              <div>
-                <dt>Storage</dt>
-                <dd>
-                  {health.serverless ? (
-                    <span className="pill pill-ephemeral" title="Serverless instance storage">
-                      temporary
-                    </span>
-                  ) : (
-                    "persistent"
-                  )}
-                </dd>
-              </div>
+
             </dl>
           )}
           {error && <p className="sidebar-error">{error}</p>}

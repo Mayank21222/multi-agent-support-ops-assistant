@@ -1,0 +1,215 @@
+{
+  "run_id": "eval_20261208T123218Z",
+  "started_at": "2026-12-08T12:32:14+00:00",
+  "finished_at": "2026-12-08T12:32:18+00:00",
+  "provider_requested": "rulebased",
+  "provider_used": "rulebased",
+  "provider_description": "rulebased (deterministic baseline; not an LLM)",
+  "is_llm_evaluation": false,
+  "is_pure_llm_evaluation": false,
+  "fallback_calls": 0,
+  "llm_calls": 0,
+  "provider_usage": {
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "calls": 0
+  },
+  "dataset": {
+    "path": "data/evaluation/support_tasks.jsonl",
+    "sha256": "f82668a7fe2b388e92309be7b5631ac7cd9d697e8918903b89d1e153102d5215",
+    "task_count": 3
+  },
+  "cost": {
+    "usd_estimate_per_request": 0.0,
+    "note": "Local rule-based, local Ollama, or Gemini free-tier inference; the project does not require a paid API. Free-tier quota limits may apply."
+  },
+  "metrics": {
+    "routing_accuracy": 1.0,
+    "worker_selection_accuracy": 1.0,
+    "approval_precision": null,
+    "approval_recall": null,
+    "task_completion_rate": 1.0,
+    "clarification_accuracy": null,
+    "memory_use_accuracy": null,
+    "retry_success_rate": 1.0,
+    "duplicate_action_prevention": 1.0,
+    "dead_letter_rate": 1.0,
+    "avg_steps": 7,
+    "avg_latency_ms": 13.18,
+    "p95_latency_ms": 13.88
+  },
+  "approval_confusion": {
+    "tp": 0,
+    "fp": 0,
+    "fn": 0,
+    "expected_approval_tasks": 0
+  },
+  "routing_confusion": {
+    "technical_worker->technical_worker": 3
+  },
+  "by_category": {
+    "technical": {
+      "n": 3,
+      "outcome_matches": 3,
+      "route_matches": 3
+    }
+  },
+  "queue_scenarios": {
+    "available": true,
+    "backoff_delays_seconds": [
+      1.0,
+      2.0,
+      4.0,
+      8.0
+    ],
+    "immediate_success": {
+      "status": "succeeded",
+      "attempts": 1,
+      "passed": true
+    },
+    "retry_then_success": {
+      "status": "succeeded",
+      "attempts": 3,
+      "passed": true,
+      "attempt_history": [
+        {
+          "job_id": "job_660f15f56239416b5e976e0e",
+          "attempt_number": 1,
+          "status": "failed",
+          "error": "RuntimeError: simulated transient upstream timeout",
+          "started_at": "2026-12-08T12:32:15.056+00:00",
+          "finished_at": "2026-12-08T12:32:15.058+00:00"
+        },
+        {
+          "job_id": "job_660f15f56239416b5e976e0e",
+          "attempt_number": 2,
+          "status": "failed",
+          "error": "RuntimeError: simulated transient upstream timeout",
+          "started_at": "2026-12-08T12:32:16.080+00:00",
+          "finished_at": "2026-12-08T12:32:16.082+00:00"
+        },
+        {
+          "job_id": "job_660f15f56239416b5e976e0e",
+          "attempt_number": 3,
+          "status": "succeeded",
+          "error": null,
+          "started_at": "2026-12-08T12:32:18.135+00:00",
+          "finished_at": "2026-12-08T12:32:18.137+00:00"
+        }
+      ]
+    },
+    "dead_letter": {
+      "status": "dead_letter",
+      "attempts": 3,
+      "passed": true,
+      "attempt_history": [
+        {
+          "job_id": "job_88dd5df82c37a69ecaa0670e",
+          "attempt_number": 1,
+          "status": "failed",
+          "error": "RuntimeError: simulated permanent upstream rejection",
+          "started_at": "2026-12-08T12:32:15.059+00:00",
+          "finished_at": "2026-12-08T12:32:15.061+00:00"
+        },
+        {
+          "job_id": "job_88dd5df82c37a69ecaa0670e",
+          "attempt_number": 2,
+          "status": "failed",
+          "error": "RuntimeError: simulated permanent upstream rejection",
+          "started_at": "2026-12-08T12:32:16.084+00:00",
+          "finished_at": "2026-12-08T12:32:16.085+00:00"
+        },
+        {
+          "job_id": "job_88dd5df82c37a69ecaa0670e",
+          "attempt_number": 3,
+          "status": "failed",
+          "error": "RuntimeError: simulated permanent upstream rejection",
+          "started_at": "2026-12-08T12:32:18.138+00:00",
+          "finished_at": "2026-12-08T12:32:18.140+00:00"
+        }
+      ]
+    },
+    "duplicate_key": {
+      "second_created": false,
+      "handler_executions": 1,
+      "same_job_id": true,
+      "status": "succeeded",
+      "attempts": 1,
+      "passed": true
+    },
+    "retry_success_rate": 1.0,
+    "duplicate_action_prevention": 1.0,
+    "dead_letter_rate": 1.0
+  },
+  "results": [
+    {
+      "id": "tech_login",
+      "category": "technical",
+      "request": "I can't log in to my account after the update. It says invalid password.",
+      "expected_route": "technical_worker",
+      "actual_route": "technical_worker",
+      "route_match": true,
+      "expected_outcome": "completed",
+      "actual_outcome": "completed",
+      "outcome_match": true,
+      "expected_approval": null,
+      "actual_approval": false,
+      "approval_match": true,
+      "decision": null,
+      "approval_status": null,
+      "steps": 7,
+      "latency_ms": 13.67,
+      "final_response_preview": "Troubleshooting steps for login and password problems.\n\n1. Sign out of every device, then sign in again with the email address on the account.\n2. Use the password reset link and wait up to 10 minutes for the email (check spam).\n3. Disable any VPN or proxy, then retry the login.\n4. Upda...[truncated]",
+      "response_contains_ok": true,
+      "response_absent_ok": true,
+      "error": null,
+      "notes": "Clear technical intent with an error symptom."
+    },
+    {
+      "id": "tech_sync",
+      "category": "technical",
+      "request": "The mobile app crashes every time I open the sync screen.",
+      "expected_route": "technical_worker",
+      "actual_route": "technical_worker",
+      "route_match": true,
+      "expected_outcome": "completed",
+      "actual_outcome": "completed",
+      "outcome_match": true,
+      "expected_approval": null,
+      "actual_approval": false,
+      "approval_match": true,
+      "decision": null,
+      "approval_status": null,
+      "steps": 7,
+      "latency_ms": 12.0,
+      "final_response_preview": "Troubleshooting steps for app crashes or freezes.\n\n1. Update the app and the operating system to the latest versions.\n2. Force-quit the app, then reopen it.\n3. Clear the app cache (not the account data) and retry the same action.\n4. Disable browser extensions or other apps that inject ...[truncated]",
+      "response_contains_ok": true,
+      "response_absent_ok": true,
+      "error": null,
+      "notes": ""
+    },
+    {
+      "id": "tech_wifi",
+      "category": "technical",
+      "request": "My device keeps going offline and the wifi connection drops.",
+      "expected_route": "technical_worker",
+      "actual_route": "technical_worker",
+      "route_match": true,
+      "expected_outcome": "completed",
+      "actual_outcome": "completed",
+      "outcome_match": true,
+      "expected_approval": null,
+      "actual_approval": false,
+      "approval_match": true,
+      "decision": null,
+      "approval_status": null,
+      "steps": 7,
+      "latency_ms": 13.88,
+      "final_response_preview": "Troubleshooting steps for offline and connection drops.\n\n1. Toggle airplane mode on and off, then reconnect to Wi-Fi.\n2. Switch between Wi-Fi and a mobile hotspot to isolate the network.\n3. Restart the router and confirm other devices can reach the internet.\n4. Disable any VPN and retr...[truncated]",
+      "response_contains_ok": true,
+      "response_absent_ok": true,
+      "error": null,
+      "notes": ""
+    }
+  ]
+}

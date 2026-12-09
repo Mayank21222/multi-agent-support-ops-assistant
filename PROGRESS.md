@@ -298,7 +298,7 @@ of the third option closes the menu and keeps focus on the trigger, and the
 - Optional shared-key auth exists (`API_KEY` / `API_KEYS=key:role`) with
   admin/reviewer/operator route guards. It is not a user identity system, has no
   login/session or key-rotation UI, and approval is single-reviewer.
-- SQLite is single-writer; PostgreSQL is only implemented for checkpoints.
+- SQLite is single-writer; the demo intentionally avoids an external database.
 - Celery, PostgreSQL, and Chroma adapters are implemented but not part of the
   default tested path.
 - The React console ships without its own authentication; `VITE_API_KEY` is
@@ -535,3 +535,17 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
   claimed; a live second request with the same key can land on another
   instance.
 
+
+## 2026-12-09 — Hardening pass: segregation of duties, audit log, snapshot backup
+
+- Added segregation of duties: a requester cannot approve or reject their own
+  approval (ConflictError); closes the single-reviewer self-approval path.
+- Added `audit_events` table plus `add_audit`/`list_audit`; decisions, purges,
+  reconciles and snapshot operations are recorded.
+- Added `Database.export_snapshot`/`import_snapshot` and `/admin/export`,
+  `/admin/restore`, `/admin/audit` endpoints for backup/restore across cold
+  starts (idempotent `INSERT OR IGNORE`).
+- Added integrity check on database open and a one-generation `.bak` backup
+  before schema migration.
+- Added `backend/tests/test_hardening.py` (5 tests). Suite now 91 passed, 2 skipped;
+  ruff clean; compileall clean.

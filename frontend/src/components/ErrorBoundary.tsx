@@ -26,9 +26,8 @@ export default class ErrorBoundary extends Component<
             <div className="card" role="alert">
               <h1>Something in the console broke</h1>
               <p className="muted">
-                The API and any saved conversation are untouched. Reload to
-                restore the last synced view, or start a new session if the
-                problem repeats.
+                The API is untouched. Reload starts a new session, or start a
+                new session if the problem repeats.
               </p>
               <pre className="code-block">{this.state.error.message}</pre>
               <div className="inline-form">

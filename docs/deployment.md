@@ -132,9 +132,8 @@ docker run -p 8000:8000 \
 `render.yaml` deploys the API as a Docker web service with `/health` as the
 health check. Set `GEMINI_API_KEY` in the Render dashboard.
 
-> Render free web services have ephemeral disk. Add a persistent disk or move
-> repositories to PostgreSQL for durable approvals/checkpoints. The Postgres
-> checkpointer adapter exists; the business tables are SQLite in this project.
+> Render free web services have ephemeral disk. Add a persistent disk for durable
+> approvals, memory and checkpoints; the project uses SQLite only.
 
 Point the console at it at build time:
 

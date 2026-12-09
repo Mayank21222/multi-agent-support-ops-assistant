@@ -198,9 +198,19 @@ class ApprovalRecord(BaseModel):
     decided_at: str | None = None
     decided_by: str | None = None
     decision_note: str | None = None
+    # Signed, short-lived payload that lets a fresh serverless instance rebuild
+    # the paused workflow. Only present while the approval is pending.
+    resume_token: str | None = None
 
 
 class ApprovalDecisionRequest(BaseModel):
+    decision: Literal["approve", "reject"]
+    decided_by: str = Field(default="reviewer", min_length=1, max_length=80)
+    note: str = Field(default="", max_length=1000)
+
+
+class ApprovalReplayRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=20000)
     decision: Literal["approve", "reject"]
     decided_by: str = Field(default="reviewer", min_length=1, max_length=80)
     note: str = Field(default="", max_length=1000)

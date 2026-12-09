@@ -96,3 +96,20 @@ export async function api<T>(
     );
   }
 }
+
+/** Apply a pending decision on a fresh serverless instance. */
+export function replayApprovalDecision<T>(
+  token: string,
+  decision: "approve" | "reject",
+  note: string,
+): Promise<T> {
+  return api<T>("/approvals/replay-decision", {
+    method: "POST",
+    body: JSON.stringify({
+      token,
+      decision,
+      decided_by: "Console reviewer",
+      note,
+    }),
+  });
+}

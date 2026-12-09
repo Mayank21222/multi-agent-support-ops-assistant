@@ -35,10 +35,6 @@ queue = [
 memory = [
   "chromadb>=0.5,<2",
 ]
-postgres = [
-  "psycopg[binary]>=3.2,<4",
-  "langgraph-checkpoint-postgres>=2.0,<3",
-]
 
 [project.scripts]
 support-ops-demo = "app.demo:main"

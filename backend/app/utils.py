@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import hmac
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -88,6 +91,38 @@ def stable_id(prefix: str, *parts: object) -> str:
 def slugify(value: str, max_length: int = 40) -> str:
     slug = re.sub(r"[^a-z0-9]+", "_", value.lower()).strip("_")
     return (slug or "fact")[:max_length]
+
+
+def sign_payload(payload: dict[str, object], secret: str) -> str:
+    """Return a compact ``body.signature`` token for stateless recovery.
+
+    The token is not an authorization credential: it only lets a different
+    serverless instance rebuild a workflow that the reviewer already saw. The
+    HMAC keeps the payload from being edited between the API and the browser.
+    """
+    body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(body).decode("ascii").rstrip("=")
+    signature = hmac.new(secret.encode("utf-8"), encoded.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{encoded}.{signature}"
+
+
+def verify_payload(token: str, secret: str) -> dict[str, object] | None:
+    """Verify a token from :func:`sign_payload`; return ``None`` if invalid."""
+    if not token or "." not in token:
+        return None
+    encoded, _, signature = token.rpartition(".")
+    if not encoded or not signature:
+        return None
+    expected = hmac.new(secret.encode("utf-8"), encoded.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(signature, expected):
+        return None
+    padding = "=" * (-len(encoded) % 4)
+    try:
+        raw = base64.urlsafe_b64decode(f"{encoded}{padding}")
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 def to_money(value: object) -> Decimal:

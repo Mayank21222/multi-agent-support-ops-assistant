@@ -42,6 +42,7 @@ export interface Approval {
   status: "pending" | "approved" | "rejected";
   requested_at: string;
   expires_at?: string | null;
+  resume_token?: string | null;
   decided_at: string | null;
   decided_by: string | null;
   decision_note: string | null;

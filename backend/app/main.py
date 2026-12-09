@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -24,6 +25,7 @@ from .runtime import ConflictError, NotFoundError, Runtime, RuntimeWorkflowError
 from .schemas import (
     ApprovalDecisionRequest,
     ApprovalRecord,
+    ApprovalReplayRequest,
     ApprovalStatus,
     EvaluationRequest,
     HealthResponse,
@@ -248,6 +250,12 @@ def create_app(
 
         return JSONResponse(status_code=500, content={"detail": str(exc)})
 
+    @app.exception_handler(Exception)
+    async def _unhandled(_: Request, exc: Exception):
+        logger = get_logger("support_ops")
+        logger.exception("Unhandled error: %s", exc)
+        return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
     @app.get("/health", response_model=HealthResponse)
     def health(rt: Runtime = Depends(get_runtime)) -> HealthResponse:
         return HealthResponse(**rt.health())
@@ -348,6 +356,24 @@ def create_app(
     ) -> TaskView:
         return rt.decide_approval(
             approval_id,
+            approve=payload.decision == "approve",
+            decided_by=payload.decided_by,
+            note=payload.note,
+        )
+
+    @app.post(
+        "/approvals/replay-decision",
+        response_model=TaskView,
+        dependencies=[Depends(require_roles("admin", "reviewer"))],
+    )
+    def replay_approval(
+        payload: ApprovalReplayRequest,
+        rt: Runtime = Depends(get_runtime),
+    ) -> TaskView:
+        # Serverless recovery path: the signed token lets a fresh instance
+        # rebuild the paused workflow, then the normal review gate executes.
+        return rt.replay_approval(
+            payload.token,
             approve=payload.decision == "approve",
             decided_by=payload.decided_by,
             note=payload.note,
@@ -472,6 +498,37 @@ def create_app(
     )
     def purge_user_data(user_id: str, rt: Runtime = Depends(get_runtime)) -> dict[str, Any]:
         return {"user_id": user_id, "deleted": rt.purge_user_data(user_id)}
+
+    @app.get(
+        "/admin/export",
+        dependencies=[Depends(require_roles("admin"))],
+    )
+    def export_snapshot(rt: Runtime = Depends(get_runtime)) -> dict[str, Any]:
+        """Download a JSON snapshot of all business tables (backup/restore)."""
+        return rt.export_snapshot()
+
+    class _RestoreRequest(BaseModel):
+        snapshot: dict[str, Any]
+
+    @app.post(
+        "/admin/restore",
+        dependencies=[Depends(require_roles("admin"))],
+    )
+    def restore_snapshot(
+        payload: _RestoreRequest, rt: Runtime = Depends(get_runtime)
+    ) -> dict[str, Any]:
+        return {"restored": rt.import_snapshot(payload.snapshot)}
+
+    @app.get(
+        "/admin/audit",
+        dependencies=[Depends(require_roles("admin"))],
+    )
+    def list_audit(
+        limit: int = Query(default=100, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+        rt: Runtime = Depends(get_runtime),
+    ) -> list[dict[str, Any]]:
+        return rt.db.list_audit(limit=limit, offset=offset)
 
     # ------------------------------------------------------------- evaluation
     @app.post(
