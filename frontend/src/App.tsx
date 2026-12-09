@@ -158,12 +158,18 @@ function Console() {
       const seq = ++refreshSeq.current;
       if (!silent) setChecking(true);
       const current = threadRef.current;
-      const taskPromises = current.map((item) => api<TaskView>(`/tasks/${item.task_id}`));
+      // Attach the rejection handler immediately. Awaiting the health and
+      // approvals calls first would leave these task promises briefly
+      // unhandled, and a serverless 404 for a task owned by another instance
+      // then surfaces as a real "uncaught (in promise)" page error.
+      const taskResultsPromise = Promise.allSettled(
+        current.map((item) => api<TaskView>(`/tasks/${item.task_id}`)),
+      );
       const [healthResult, approvalsResult] = await Promise.allSettled([
         api<Health>("/health"),
         api<unknown[]>("/approvals/pending"),
       ]);
-      const taskResults = await Promise.allSettled(taskPromises);
+      const taskResults = await taskResultsPromise;
 
       // A newer sync (live poll or another click) already owns the UI.
       if (seq !== refreshSeq.current) {

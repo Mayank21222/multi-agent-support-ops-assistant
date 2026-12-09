@@ -607,6 +607,11 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
   uncaught page errors. `npm run smoke --prefix frontend` runs it against the
   production preview; `SMOKE_BASE` points it at the live deployment. Added it as
   a third CI job.
+- **Unhandled rejection (found by the deployed smoke test):** `refresh()`
+  created task-detail promises, awaited the health/approvals calls, and only
+  then attached `allSettled`. A fast serverless 404 for a task owned by another
+  instance was reported as an `uncaught (in promise)` page error. The task
+  promises are now handled before any `await`.
 - **Accessibility:** icon-only mobile navigation now keeps an accessible name
   via `aria-label`; the history heading no longer skips a level; success notices
   announce politely with `role="status"`.
