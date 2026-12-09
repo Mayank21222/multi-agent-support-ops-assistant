@@ -407,16 +407,18 @@ function Console() {
               <p className="muted">{section.description}</p>
             </div>
             <div className="head-actions">
-              <button
-                className="btn btn-ghost"
-                onClick={() => {
-                  setKeyDraft(getApiKey() ?? "");
-                  setKeyDialogOpen(true);
-                }}
-                title="Set the API key for this tab (overrides the build-time key)"
-              >
-                <span>Key</span>
-              </button>
+              {health?.auth_mode === "api_key" && (
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    setKeyDraft(getApiKey() ?? "");
+                    setKeyDialogOpen(true);
+                  }}
+                  title="Set the API key for this tab (overrides the build-time key)"
+                >
+                  <span>Key</span>
+                </button>
+              )}
               <button
                 className="theme-toggle theme-toggle-compact"
                 onClick={onToggleTheme}
