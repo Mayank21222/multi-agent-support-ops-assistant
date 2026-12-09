@@ -15,15 +15,15 @@ type Stage = {
  * `validate_input` is an internal guard and is not shown.
  */
 const STAGE_FOR: Record<string, { key: string; label: string }> = {
-  supervisor: { key: "supervisor", label: "Supervisor" },
-  billing_worker: { key: "billing", label: "Billing agent" },
-  technical_worker: { key: "technical", label: "Technical agent" },
+  supervisor: { key: "supervisor", label: "Assistant" },
+  billing_worker: { key: "billing", label: "Billing team" },
+  technical_worker: { key: "technical", label: "Technical team" },
   validate_result: { key: "check", label: "Check details" },
-  approval_gate: { key: "approval", label: "Human approval" },
-  execute_refund: { key: "action", label: "Action" },
-  cancel_refund: { key: "action", label: "Action" },
-  clarify: { key: "clarify", label: "Clarify" },
-  finalize: { key: "response", label: "Response" },
+  approval_gate: { key: "approval", label: "Your approval" },
+  execute_refund: { key: "action", label: "Refund" },
+  cancel_refund: { key: "action", label: "Refund" },
+  clarify: { key: "clarify", label: "More info" },
+  finalize: { key: "response", label: "Reply" },
   memory_update: { key: "saved", label: "Saved" },
 };
 
@@ -63,14 +63,14 @@ function buildStages(task: TaskView): Stage[] {
   // A task created moments ago has no log yet: preview the expected path.
   if (stages.length === 0) {
     const queued: Stage[] = [
-      { key: "supervisor", label: "Supervisor", ms: 0, state: "queued" },
+      { key: "supervisor", label: "Assistant", ms: 0, state: "queued" },
     ];
     if (task.route === "billing_worker") {
-      queued.push({ key: "billing", label: "Billing agent", ms: 0, state: "queued" });
+      queued.push({ key: "billing", label: "Billing team", ms: 0, state: "queued" });
     } else if (task.route === "technical_worker") {
-      queued.push({ key: "technical", label: "Technical agent", ms: 0, state: "queued" });
+      queued.push({ key: "technical", label: "Technical team", ms: 0, state: "queued" });
     }
-    queued.push({ key: "response", label: "Response", ms: 0, state: "queued" });
+    queued.push({ key: "response", label: "Reply", ms: 0, state: "queued" });
     return queued;
   }
 
@@ -80,13 +80,13 @@ function buildStages(task: TaskView): Stage[] {
       // The gate interrupts before it can write a log entry, so add it here.
       const gate = byKey.get("approval");
       if (gate) gate.state = "waiting";
-      else stages.push({ key: "approval", label: "Human approval", ms: 0, state: "waiting" });
+      else stages.push({ key: "approval", label: "Your approval", ms: 0, state: "waiting" });
       break;
     }
     case "waiting_for_clarification": {
       const clarify = byKey.get("clarify");
       if (clarify) clarify.state = "waiting";
-      else stages.push({ key: "clarify", label: "Clarify", ms: 0, state: "waiting" });
+      else stages.push({ key: "clarify", label: "More info", ms: 0, state: "waiting" });
       break;
     }
     case "running":

@@ -13,6 +13,7 @@ import {
   StatusPill,
   money,
   relativeTime,
+  statusLabel,
   timestamp,
 } from "./ui";
 
@@ -90,12 +91,12 @@ export default function Approvals({
       return next;
     });
     const prefix = replayed
-      ? "This task was handled by an earlier session; it has been rebuilt and "
+      ? "This request came from an earlier session and was rebuilt; "
       : "";
     const message =
       task.status === "rejected"
-        ? `${prefix}Rejected — no refund was executed.`
-        : `${prefix}Decision applied — the task is now ${task.status.replace(/_/g, " ")}.`;
+        ? `${prefix}declined — no money was sent.`
+        : `${prefix}decision saved — the request is now ${statusLabel(task.status).toLowerCase()}.`;
     setFlash(message);
     toast.push(message, "success");
     onTask?.(task);
@@ -113,7 +114,7 @@ export default function Approvals({
         method: "POST",
         body: JSON.stringify({
           decision,
-          decided_by: "Console reviewer",
+          decided_by: "Reviewer",
           note,
         }),
       });
@@ -129,17 +130,13 @@ export default function Approvals({
           applyResult(task, true, approval.approval_id);
           return;
         } catch (replayErr) {
-          setError(
-            `The server no longer had this approval, and rebuilding it failed: ${
-              (replayErr as Error).message
-            }`,
-          );
+          setError(`We could not reopen this approval: ${(replayErr as Error).message}`);
           return;
         }
       }
       setError(
         err instanceof ApiError && err.status === 404
-          ? "This approval belongs to an earlier session and has no recovery token. Re-send the request and decide it in the same session, or run the app with Docker for durable storage."
+          ? "This approval was opened in a different session and can no longer be updated. Please send the request again and decide it right away."
           : (err as Error).message,
       );
     } finally {
@@ -149,8 +146,8 @@ export default function Approvals({
 
   return (
     <Card
-      title="Pending approvals"
-      subtitle="Refunds over the threshold pause here. Approving executes exactly one refund and resumes the task."
+      title="Approvals waiting for you"
+      subtitle="Larger refunds wait here for a person to decide. Approving sends exactly one refund and continues the request."
       actions={<span className="muted small">{pending.length} waiting</span>}
     >
       <ErrorBanner message={error} />
@@ -159,7 +156,7 @@ export default function Approvals({
       {loading && pending.length === 0 && <ListSkeleton rows={2} />}
       {pending.length === 0 && !loading && (
         <Empty>
-          Nothing is waiting on you. Send the high-value refund example from the{" "}
+          Nothing is waiting for you. Try the large-refund example in the{" "}
           <strong>New request</strong> tab to create one.
         </Empty>
       )}
@@ -175,7 +172,7 @@ export default function Approvals({
                   <h3>{money(approval.amount_inr)}</h3>
                   <span className="muted small">
                     <code>{approval.approval_id}</code>
-                    <CopyButton value={approval.approval_id} label="Copy approval id" />
+                    <CopyButton value={approval.approval_id} label="Copy approval number" />
                     requested{" "}
                     <time
                       dateTime={approval.requested_at}
@@ -204,7 +201,7 @@ export default function Approvals({
                   <dd>{money(context.invoice?.amount_inr)}</dd>
                 </div>
                 <div>
-                  <dt>Automatic approval limit</dt>
+                  <dt>Automatic refund limit</dt>
                   <dd>{money(context.policy_limit_inr)}</dd>
                 </div>
               </dl>
@@ -214,8 +211,7 @@ export default function Approvals({
               )}
 
               <p className="muted small">
-                user {approval.user_id} · case {approval.case_id} · task{" "}
-                <code>{approval.task_id}</code>
+                Customer {approval.user_id} · Case {approval.case_id}
               </p>
 
               <div className="inline-form">
@@ -227,8 +223,8 @@ export default function Approvals({
                       [approval.approval_id]: event.target.value,
                     }))
                   }
-                  placeholder="Reviewer note (optional)"
-                  aria-label="Reviewer note"
+                  placeholder="Add a note (optional)"
+                  aria-label="Your note"
                 />
                 {confirming === approval.approval_id ? (
                   <>
@@ -239,7 +235,7 @@ export default function Approvals({
                       onClick={() => void decide(approval, "approve")}
                     >
                       {disabled ? (
-                        <Spinner label="Executing…" />
+                        <Spinner label="Sending…" />
                       ) : (
                         `Confirm ${money(approval.amount_inr)} refund`
                       )}

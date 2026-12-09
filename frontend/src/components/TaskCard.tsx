@@ -10,12 +10,13 @@ import {
   Spinner,
   money,
   relativeTime,
+  statusLabel,
   timestamp,
 } from "./ui";
 
 function pretty(value: string | null | undefined): string {
   if (!value) return "—";
-  const words = value.replace(/_/g, " ");
+  const words = value.replace(/_(worker|agent)$/i, "").replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
@@ -56,10 +57,10 @@ export default function TaskCard({ task, onUpdate }: {
 
   function decisionMessage(updated: TaskView, replayed: boolean): string {
     const prefix = replayed
-      ? "This task was handled by an earlier session; it has been rebuilt and "
+      ? "This request came from an earlier session and was rebuilt; "
       : "";
-    if (updated.status === "rejected") return `${prefix}the refund was rejected; nothing was executed.`;
-    return `${prefix}the decision was applied — task is now ${updated.status.replace(/_/g, " ")}.`;
+    if (updated.status === "rejected") return `${prefix}the refund was declined; no money was sent.`;
+    return `${prefix}your decision was saved — the request is now ${statusLabel(updated.status).toLowerCase()}.`;
   }
 
   async function decide(decision: "approve" | "reject") {
@@ -69,7 +70,7 @@ export default function TaskCard({ task, onUpdate }: {
     try {
       const updated = await api<TaskView>(`/approvals/${approval.approval_id}/decision`, {
         method: "POST",
-        body: JSON.stringify({ decision, decided_by: "Console reviewer", note }),
+        body: JSON.stringify({ decision, decided_by: "Reviewer", note }),
       });
       finishDecision(updated, false);
     } catch (err) {
@@ -86,17 +87,13 @@ export default function TaskCard({ task, onUpdate }: {
           finishDecision(updated, true);
           return;
         } catch (replayErr) {
-          setError(
-            `The server no longer had this task, and rebuilding it failed: ${
-              (replayErr as Error).message
-            }`,
-          );
+          setError(`We could not reopen this request: ${(replayErr as Error).message}`);
           return;
         }
       }
       setError(
         err instanceof ApiError && err.status === 404
-          ? "This approval belongs to an earlier session and has no recovery token. Re-send the request and decide it in the same session, or run the app with Docker for durable storage."
+          ? "This approval was opened in a different session and can no longer be updated. Please send the request again and decide it right away."
           : (err as Error).message,
       );
     } finally {
@@ -133,15 +130,13 @@ export default function TaskCard({ task, onUpdate }: {
           });
           setAnswer("");
           toast.push(
-            "The earlier session had restarted; a new task was created from the original request and your clarification.",
+            "The earlier session had ended, so a new request was created with your answer added.",
             "info",
           );
           onUpdate?.(rebuilt);
           return;
         } catch (rebuildErr) {
-          setError(
-            `The original task is gone and rebuilding it failed: ${(rebuildErr as Error).message}`,
-          );
+          setError(`We could not reopen the original request: ${(rebuildErr as Error).message}`);
           return;
         }
       }
@@ -182,19 +177,19 @@ export default function TaskCard({ task, onUpdate }: {
 
       {needsApproval && approval && (
         <Notice tone="warn">
-          <strong>Human approval required</strong> for {money(approval.amount_inr)} (
-          {approval.action_type.replace(/_/g, " ")}).
+          <strong>This needs your approval.</strong> A refund of {money(approval.amount_inr)} was
+          requested and is waiting for a person to decide.
           <p className="muted">{approval.reason}</p>
           <p className="muted small">
-            approval <code>{approval.approval_id}</code> · requested{" "}
+            Approval <code>{approval.approval_id}</code> · requested{" "}
             {relativeTime(approval.requested_at)}
           </p>
           <div className="inline-form">
             <input
               value={note}
               onChange={(event) => setNote(event.target.value)}
-              placeholder="Reviewer note (optional)"
-              aria-label="Reviewer note"
+              placeholder="Add a note (optional)"
+              aria-label="Your note"
             />
             {confirming ? (
               <>
@@ -205,7 +200,7 @@ export default function TaskCard({ task, onUpdate }: {
                   aria-busy={busy === "approve"}
                 >
                   {busy === "approve" ? (
-                    <Spinner label="Executing…" />
+                    <Spinner label="Sending…" />
                   ) : (
                     `Confirm ${money(approval.amount_inr)} refund`
                   )}
@@ -236,7 +231,7 @@ export default function TaskCard({ task, onUpdate }: {
           </div>
           {confirming && (
             <p className="small muted">
-              Approving executes the refund in the synthetic sandbox and resumes the graph.
+              Approving sends the refund once in the practice environment and continues the request.
             </p>
           )}
         </Notice>
@@ -244,8 +239,8 @@ export default function TaskCard({ task, onUpdate }: {
 
       {approval && approval.status !== "pending" && (
         <p className="muted small">
-          Approval <code>{approval.approval_id}</code> {approval.status} by{" "}
-          {approval.decided_by ?? "—"}
+          Approval <code>{approval.approval_id}</code> {statusLabel(approval.status).toLowerCase()}{" "}
+          by {approval.decided_by ?? "a reviewer"}
           {approval.decision_note ? ` — ${approval.decision_note}` : ""}
         </p>
       )}
@@ -253,15 +248,13 @@ export default function TaskCard({ task, onUpdate }: {
       <details className="task-details">
         <summary>
           <span>Details</span>
-          <span className="details-hint">
-            {ownerLabel(task)} · {task.step_count} of {task.max_steps} steps
-          </span>
+          <span className="details-hint">Handled by {ownerLabel(task)}</span>
         </summary>
 
         <div className="task-details-body">
           <div className="task-top">
             <code className="task-id">{task.task_id}</code>
-            <CopyButton value={task.task_id} label="Copy reference" />
+            <CopyButton value={task.task_id} label="Copy request ID" />
             <span className="muted small">
               <time dateTime={task.created_at} title={timestamp(task.created_at)}>
                 {relativeTime(task.created_at)}

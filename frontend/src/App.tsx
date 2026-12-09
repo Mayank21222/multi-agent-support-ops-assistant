@@ -18,20 +18,20 @@ export type Tab = "guide" | "request" | "approvals" | "activity";
 const SECTIONS: Record<Tab, { title: string; description: string }> = {
   guide: {
     title: "Guide",
-    description: "The seven-step workflow, the synthetic dataset, and five prompts to try.",
+    description: "The seven simple steps, the sample data, and five examples to try.",
   },
   request: {
     title: "New request",
     description:
-      "Send customer messages and read every reply, with details on demand. The conversation is saved in this browser.",
+      "Send a customer message and read the reply, with progress details if you want them.",
   },
   approvals: {
     title: "Approvals",
-    description: "High-value refunds wait here until a human decides. Nothing executes without you.",
+    description: "Larger refunds wait here until a person decides. Nothing is sent without you.",
   },
   activity: {
     title: "Activity",
-    description: "One timeline of every request and approval decision, with totals at the top.",
+    description: "Every request and approval decision in this session, newest first.",
   },
 };
 
@@ -422,7 +422,7 @@ function Console() {
                 className="btn btn-ghost"
                 onClick={onRefresh}
                 disabled={checking}
-                title="Sync every tab with the server — keeps this conversation, never clears it"
+                title="Sync every tab with the latest updates — keeps this conversation, never clears it"
               >
                 {checking ? <Spinner /> : <IconRefresh size={15} />}
                 <span>Refresh</span>
@@ -444,7 +444,7 @@ function Console() {
               <IconAlert size={16} />
               <span>
                 <strong>Start a new session?</strong> This clears the conversation and context saved
-                in this browser. Tasks and approvals already on the server stay on the server.
+                in this browser. Requests and approvals already sent are kept in the history.
               </span>
               <div className="inline-form">
                 <button className="btn btn-reject" onClick={startNewSession}>
@@ -461,8 +461,8 @@ function Console() {
             <div className="banner banner-warn" role="alert">
               <IconAlert size={16} />
               <span>
-                The service is running, but something behind it is degraded. Check the status panel
-                on the left before trusting results.
+                The service is running, but some parts are having trouble. Check the status box on
+                the left before relying on the results.
               </span>
             </div>
           )}
@@ -488,8 +488,8 @@ function Console() {
 
           <footer className="footer">
             <span>
-              Refund threshold and policy values are illustrative. All customers, invoices and
-              refunds are synthetic.
+              The refund limit and policy are illustrative. All customers, invoices and refunds
+              are fictional.
             </span>
             <span>
               A browser refresh starts a new session · Refresh only syncs every tab ·

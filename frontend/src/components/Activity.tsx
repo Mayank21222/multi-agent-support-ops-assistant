@@ -13,6 +13,7 @@ import {
   StatusPill,
   money,
   relativeTime,
+  statusLabel,
   timestamp,
 } from "./ui";
 
@@ -39,7 +40,9 @@ function ownerLabel(task: TaskRecord): string {
   if (task.worker === "technical" || task.route === "technical_worker") return "Technical";
   if (task.route === "clarify") return "Clarification";
   if (task.route === "respond") return "Direct answer";
-  return task.worker ? task.worker.replace(/_/g, " ") : (task.route ?? "").replace(/_/g, " ");
+  const fallback = task.worker || task.route || "Handled";
+  const words = fallback.replace(/_(worker|agent)$/i, "").replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function decisionTitle(approval: Approval): string {
@@ -184,7 +187,7 @@ export default function Activity({
     } catch (err) {
       setError(
         err instanceof ApiError && err.status === 404
-          ? "This task belonged to an earlier session that has since restarted. Its saved conversation is still in the New request tab; run with Docker or a persistent database for durable server history."
+          ? "This request belonged to an earlier session that has ended. Send it again from the New request tab to see it here."
           : (err as Error).message,
       );
     } finally {
@@ -209,7 +212,7 @@ export default function Activity({
           className="filter"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Filter by text, user or id"
+          placeholder="Search requests and decisions"
           aria-label="Filter activity"
         />
         <Select value={kind} options={KIND_OPTIONS} onChange={setKind} ariaLabel="Filter activity" />
@@ -238,12 +241,14 @@ export default function Activity({
               className="activity-item"
               onClick={() => void open(item)}
               disabled={opening !== null}
-              title="Open this request and its execution log"
+              title="Open this request"
             >
               {item.kind === "request" ? (
                 <StatusPill status={item.task.status} />
               ) : (
-                <span className={`pill pill-${item.approval.status}`}>{item.approval.status}</span>
+                <span className={`pill pill-${item.approval.status}`}>
+                  {statusLabel(item.approval.status)}
+                </span>
               )}
               <span className="activity-main">
                 <span className="activity-title">

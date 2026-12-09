@@ -10,13 +10,13 @@ function providerParts(name: string): { label: string; model?: string }[] {
     const key = base.trim();
     const label =
       key === "rulebased"
-        ? "Rule-based"
+        ? "Built-in rules"
         : key === "rulebased-fallback"
-          ? "Rule-based fallback"
+          ? "Built-in backup"
           : key === "gemini"
             ? "Gemini"
             : key === "ollama"
-              ? "Ollama"
+              ? "Local AI"
               : key.charAt(0).toUpperCase() + key.slice(1);
     return { label, model: rest.join(":") || undefined };
   });
@@ -112,7 +112,7 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
         <div className="health-card">
           <div className="health-card-head">
             <span className={`dot ${health?.status === "ok" ? "dot-ok" : "dot-bad"}`} aria-hidden />
-            <strong>{health ? `Service ${health.status === "ok" ? "working" : health.status}` : error ? "Service unavailable" : "Connecting…"}</strong>
+            <strong>{health ? (health.status === "ok" ? "Running normally" : `Service ${health.status}`) : error ? "Not available" : "Connecting…"}</strong>
           </div>
           {health && (
             <dl className="facts">
@@ -123,22 +123,18 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
                     <span key={`${part.label}-${index}`}>
                       {index > 0 && " + "}
                       {part.label}
-                      {part.model && (
-                        <span className="provider-model" title={`Model: ${part.model}`}>
-                          {part.model}
-                        </span>
-                      )}
+
                     </span>
                   ))}
                   {!health.provider_healthy && <span className="pill pill-failed">not responding</span>}
                 </dd>
               </div>
               <div>
-                <dt>Saved records</dt>
+                <dt>Saved history</dt>
                 <dd>{health.database ? "available" : "unavailable"}</dd>
               </div>
               <div>
-                <dt>Background tasks</dt>
+                <dt>Work in progress</dt>
                 <dd>
                   {health.queue_pending} waiting
                   {health.queue_running ? ` · ${health.queue_running} in progress` : ""}

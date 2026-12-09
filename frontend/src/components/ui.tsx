@@ -47,8 +47,29 @@ export function Empty({ children, action }: { children: ReactNode; action?: Reac
   );
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  completed: "Done",
+  running: "In progress",
+  pending: "Waiting",
+  approved: "Approved",
+  rejected: "Declined",
+  waiting_for_approval: "Needs approval",
+  waiting_for_clarification: "Needs more info",
+  out_of_scope: "Not supported",
+  max_steps_exceeded: "Stopped",
+  failed: "Failed",
+};
+
+/** Plain-language label for any internal status value. */
+export function statusLabel(status: string): string {
+  const known = STATUS_LABELS[status];
+  if (known) return known;
+  const words = status.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function StatusPill({ status }: { status: string }) {
-  return <span className={`pill pill-${status.replace(/_/g, "-")}`}>{status.replace(/_/g, " ")}</span>;
+  return <span className={`pill pill-${status.replace(/_/g, "-")}`}>{statusLabel(status)}</span>;
 }
 
 export function Labeled({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
