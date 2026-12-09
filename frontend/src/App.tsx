@@ -306,6 +306,15 @@ function Console() {
 
   const section = SECTIONS[tab];
 
+  // A serverless request can land on an instance that never saw this task, so
+  // the live approvals list may be empty even though the open conversation
+  // still has a pending approval. Never under-report the badge.
+  const knownPending = thread.filter(
+    (item) => item.status === "waiting_for_approval" && item.approval?.status === "pending",
+  ).length;
+  const badgeCount =
+    approvalCount === null ? knownPending || null : Math.max(approvalCount, knownPending);
+
   function renderTab(t: Tab, active: boolean) {
     switch (t) {
       case "guide":
@@ -377,7 +386,7 @@ function Console() {
         error={healthError}
         tab={tab}
         onSelect={selectTab}
-        approvalCount={approvalCount}
+        approvalCount={badgeCount}
       />
 
       <main className="main">

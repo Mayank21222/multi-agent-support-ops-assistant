@@ -586,3 +586,24 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
   (tsc + Vite), and CDP screenshots at 1440px and a true 390px viewport for
   Guide, New request, Approvals and Activity in light and dark themes. No
   horizontal overflow (`doc=390`, `inner=390`) and no runtime exceptions.
+
+## 2026-12-09 — Milestone 24: serverless mitigation, smoke test, accessibility
+
+- **Cross-instance approvals (mitigated, not eliminated).** The sidebar badge now
+  falls back to pending approvals held in the open conversation when the server
+  instance returns an empty list, so a decision never looks lost. The Approvals
+  tab already merged those rows, and a 404 decision still replays the signed
+  approval token. `Idempotency-Key` and approvals created on an instance this
+  browser has never seen remain limited by the ephemeral `/tmp` store; the
+  durable path is Docker/Render with a persistent database.
+- **Browser smoke test.** Added `frontend/scripts/smoke.mjs`, a dependency-free
+  Chrome DevTools Protocol test that checks the four tabs, a completed refund,
+  the plain-language history, an approval rejection, mobile overflow and
+  uncaught page errors. `npm run smoke --prefix frontend` runs it against the
+  production preview; `SMOKE_BASE` points it at the live deployment. Added it as
+  a third CI job.
+- **Accessibility:** icon-only mobile navigation now keeps an accessible name
+  via `aria-label`; the history heading no longer skips a level; success notices
+  announce politely with `role="status"`.
+- Verified: `npm run smoke` (17/17 checks), `pytest` (93 passed, 2 skipped),
+  ruff, `npm run build`, and a deployed Chrome run at 1440px and 390px.

@@ -35,7 +35,11 @@ export function ErrorBanner({ message }: { message: string | null }) {
 }
 
 export function Notice({ tone = "info", children }: { tone?: "info" | "success" | "warn"; children: ReactNode }) {
-  return <div className={`banner banner-${tone}`}>{children}</div>;
+  return (
+    <div className={`banner banner-${tone}`} role={tone === "success" ? "status" : undefined}>
+      {children}
+    </div>
+  );
 }
 
 export function Empty({ children, action }: { children: ReactNode; action?: ReactNode }) {

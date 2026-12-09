@@ -93,6 +93,7 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
               tabIndex={active ? 0 : -1}
               className={`nav-item ${active ? "nav-item-active" : ""}`}
               title={item.label}
+              aria-label={item.label}
               onClick={() => onSelect(item.id)}
               onKeyDown={(event) => onKeyDown(event, index)}
             >

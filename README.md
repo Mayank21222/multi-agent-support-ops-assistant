@@ -288,8 +288,28 @@ explains the durable variants (Docker, Render, persistent disk/Postgres).
 Expected: `93 passed, 2 skipped`. The suite uses temporary databases and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
 or network access is required. `.github/workflows/ci.yml` runs the backend
-correctness lint (ruff `E9`/`F`), pytest, and the console type-check/build on
-every push and pull request.
+correctness lint (ruff `E9`/`F`), pytest, the console type-check/build, and a
+real Chrome smoke test on every push and pull request.
+
+### Browser smoke test
+
+The smoke test drives the built console in the Chrome already installed on the
+machine, over the DevTools Protocol — no Playwright or Puppeteer download. It
+checks all four tabs, a completed refund, the plain-language history, an
+approval rejection, mobile overflow, and uncaught page errors.
+
+```bash
+# API on :8000, then:
+npm run build --prefix frontend
+npm run preview --prefix frontend            # :4173, proxies /api
+npm run smoke --prefix frontend
+
+# Or point it at the live deployment:
+SMOKE_BASE=https://support-ops-assistant.vercel.app node frontend/scripts/smoke.mjs
+```
+
+Set `CHROME_PATH` if Chrome is not in a standard location. The script exits
+non-zero on the first failed check and prints every assertion it ran.
 
 ### Docker
 
@@ -617,6 +637,7 @@ frontend/               React + TypeScript console (Vite)
   src/App.tsx           tab shell, global refresh, session scope
   src/components/       guide, request, approvals, activity, evaluation
   src/api.ts            fetch client for /api
+  scripts/smoke.mjs     dependency-free Chrome/CDP smoke test
 vercel.json             two services: Vite console + FastAPI
 docker-compose.yml      API + static console + optional Ollama
 docs/architecture.md    deeper design notes (HLD/LLD)
@@ -669,8 +690,13 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
 - The Vercel deployment is serverless: SQLite lives in `/tmp` per function
   instance, so a cold start clears tasks, approvals, memory and queue history.
   Two requests can also hit different instances, which means `Idempotency-Key`
-  is only unique inside one instance on that host. Use the Docker or Render
-  deployment with a persistent disk/database for durable idempotency.
+  is only unique inside one instance on that host. The console mitigates the
+  visible part: the approval badge falls back to pending approvals held in the
+  open conversation, the Approvals tab merges those rows, and a decision on
+  another instance replays the signed approval token instead of failing with a
+  404. It still cannot show server records created on a different instance. Use
+  the Docker or Render deployment with a persistent disk/database for durable
+  idempotency and shared approvals.
 - Gemini free-tier quota and model availability can change; `auto` falls back
   loudly when a call fails. Full evaluations should set
   `GEMINI_MIN_INTERVAL_SECONDS=6` to avoid HTTP 429s.
