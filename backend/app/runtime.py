@@ -33,6 +33,7 @@ from .provider import (
 )
 from .queue.handlers import demo_handlers
 from .queue.local import LocalJobWorker, SQLiteJobQueue
+from .shared import build_shared_store
 from .schemas import (
     ApprovalRecord,
     ApprovalStatus,
@@ -91,6 +92,13 @@ class Runtime:
         configure_logging(self.settings)
         self.settings.ensure_directories()
         self.db = Database(self.settings.database_file)
+        self.shared = build_shared_store(
+            self.settings.shared_database_url,
+            timeout=self.settings.shared_connect_timeout_seconds,
+        )
+        if self.shared is not None:
+            self.db.on_approval_created = self._mirror_shared_approval
+            self.db.on_approval_decided = self.shared.mark_decided
         self.memory = MemoryService(self.db, self.settings)
 
         selected = provider or build_provider(self.settings)
@@ -225,6 +233,14 @@ class Runtime:
             return self._continue_task(request)
         return self._new_task(request)
 
+    def _mirror_shared_approval(self, approval: ApprovalRecord) -> None:
+        if self.shared is None:
+            return
+        try:
+            self.shared.mirror_approval(self._with_resume_token(approval))
+        except Exception as exc:  # noqa: BLE001 - the local record is authoritative
+            logger.warning("Could not mirror approval to the shared store: %s", exc)
+
     def _new_task(
         self, request: TaskCreateRequest, *, forced_task_id: str | None = None
     ) -> TaskView:
@@ -238,6 +254,35 @@ class Runtime:
             if existing is not None:
                 return self.get_task_view(existing.task_id)
         task_id = forced_task_id or f"task_{uuid4().hex[:16]}"
+        claim: dict[str, Any] | None = None
+        if request.idempotency_key and self.shared is not None:
+            claim = self.shared.claim_idempotency(
+                user_id=request.user_id,
+                key=request.idempotency_key,
+                task_id=task_id,
+                stale_seconds=self.settings.shared_claim_stale_seconds,
+            )
+            if claim is not None and claim["state"] == "complete":
+                try:
+                    return TaskView.model_validate(claim["payload"])
+                except Exception:  # noqa: BLE001 - fall back to a fresh task
+                    logger.warning("Ignoring a malformed shared idempotency result")
+            if claim is not None and claim["state"] == "busy":
+                raise ConflictError(
+                    "A request with this Idempotency-Key is still being processed."
+                    " Please retry in a moment."
+                )
+
+        def finish(view: TaskView) -> TaskView:
+            if claim is not None and request.idempotency_key and self.shared is not None:
+                self.shared.complete_idempotency(
+                    user_id=request.user_id,
+                    key=request.idempotency_key,
+                    task_id=task_id,
+                    payload=view.model_dump(mode="json"),
+                )
+            return view
+
         trace_id = f"tr_{uuid4().hex[:16]}"
         thread_id = task_id
         case_id = request.case_id or f"case_{task_id[-10:]}"
@@ -269,7 +314,7 @@ class Runtime:
                 else None
             )
             if existing is not None:
-                return self.get_task_view(existing.task_id)
+                return finish(self.get_task_view(existing.task_id))
             raise
         self._metrics["tasks_started"] += 1
         self.db.add_event(
@@ -307,8 +352,10 @@ class Runtime:
                     },
                 )
             except Exception as exc:  # noqa: BLE001
-                return self._record_graph_failure(task_id, thread_id, exc)
-            return self._persist_from_checkpoint(task_id, thread_id, event="task_finished")
+                return finish(self._record_graph_failure(task_id, thread_id, exc))
+            return finish(
+                self._persist_from_checkpoint(task_id, thread_id, event="task_finished")
+            )
 
     def _continue_task(self, request: TaskCreateRequest) -> TaskView:
         task = self.db.find_task_by_thread(request.thread_id or "")
@@ -595,10 +642,24 @@ class Runtime:
         )
 
     def pending_approvals(self, user_id: str | None = None) -> list[ApprovalRecord]:
-        return [
+        local = [
             self._with_resume_token(item)
             for item in self.db.list_approvals(ApprovalStatus.PENDING, user_id=user_id)
         ]
+        if self.shared is None:
+            return local
+        # A decision taken on another instance may have left this instance's
+        # local copy stale. Trust the shared verdict and hide those rows.
+        decided = self.shared.decided_ids([item.approval_id for item in local])
+        local = [item for item in local if item.approval_id not in decided]
+        known = {item.approval_id for item in local}
+        # A fresh instance may have no local row at all. The signed token in the
+        # shared record still lets the console display and replay the decision.
+        for item in self.shared.pending_approvals(user_id):
+            if item.approval_id not in known:
+                local.append(item)
+                known.add(item.approval_id)
+        return local
 
     def list_approvals(
         self,
@@ -1278,6 +1339,7 @@ class Runtime:
             "queue_stale": stale,
             "memory_facts": memory_facts,
             "serverless": self.settings.serverless,
+            "shared_store": self.shared is not None,
             "eval_providers": self.available_eval_providers(),
             "auth_mode": self.auth_mode(),
         }

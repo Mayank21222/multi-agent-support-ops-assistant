@@ -1,0 +1,138 @@
+"""Integration tests for the optional PostgreSQL shared ledger.
+
+These run only when TEST_SHARED_DATABASE_URL points at a reachable Postgres:
+
+    docker run -d --name support-ops-pg -e POSTGRES_PASSWORD=test \
+      -e POSTGRES_DB=shared -p 55432:5432 postgres:16-alpine
+    TEST_SHARED_DATABASE_URL=postgresql://postgres:test@127.0.0.1:55432/shared \
+      .venv/bin/python -m pytest tests/test_shared_store.py -q
+"""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from app.config import Settings
+from app.runtime import ConflictError, Runtime
+from app.schemas import TaskStatus
+from app.shared import SharedStore
+
+URL = os.environ.get("TEST_SHARED_DATABASE_URL", "")
+pytestmark = pytest.mark.skipif(not URL, reason="TEST_SHARED_DATABASE_URL is not set")
+
+HIGH = "Please refund ₹500 for invoice INV-1001 because I was double charged."
+SMALL = "Please refund ₹40 for invoice INV-1002 because I was overcharged."
+
+
+def _connect():
+    import psycopg
+
+    return psycopg.connect(URL, autocommit=True)
+
+
+@pytest.fixture(autouse=True)
+def clean_shared():
+    SharedStore(URL)._connect().close()  # create the tables if needed
+    with _connect() as conn:
+        conn.execute("TRUNCATE shared_approvals, shared_idempotency")
+    yield
+
+
+def _settings(tmp_path, name: str) -> Settings:
+    return Settings(
+        database_path=str(tmp_path / f"{name}.sqlite"),
+        checkpoint_path=str(tmp_path / f"{name}-cp.sqlite"),
+        reports_path=str(tmp_path / f"{name}-reports"),
+        llm_provider="rulebased",
+        queue_start_worker=False,
+        enable_chroma=False,
+        log_json=True,
+        shared_database_url=URL,
+        shared_connect_timeout_seconds=3,
+    )
+
+
+@pytest.fixture()
+def runtimes(tmp_path):
+    first = Runtime(_settings(tmp_path, "first"), start_worker=False)
+    second = Runtime(_settings(tmp_path, "second"), start_worker=False)
+    try:
+        yield first, second
+    finally:
+        first.close()
+        second.close()
+
+
+def test_pending_approval_is_visible_on_another_instance(runtimes):
+    first, second = runtimes
+    view = first.run_task(user_id="cust_001", message=HIGH)
+    assert view.status is TaskStatus.WAITING_FOR_APPROVAL
+
+    seen = second.pending_approvals()
+    assert [item.approval_id for item in seen] == [view.approval.approval_id]
+    assert seen[0].resume_token
+
+
+def test_decision_replayed_on_another_instance_hides_the_approval(runtimes):
+    first, second = runtimes
+    first.run_task(user_id="cust_001", message=HIGH)
+
+    shared = second.pending_approvals()[0]
+    replayed = second.replay_approval(
+        shared.resume_token or "", approve=False, decided_by="Reviewer"
+    )
+    assert replayed.status is TaskStatus.REJECTED
+    assert first.pending_approvals() == []
+    assert second.pending_approvals() == []
+
+
+def test_idempotent_retry_returns_the_original_task_without_rerunning(runtimes):
+    first, second = runtimes
+    original = first.run_task(
+        user_id="cust_001", message=SMALL, idempotency_key="shared-retry-1"
+    )
+
+    retry = second.run_task(
+        user_id="cust_001", message=SMALL, idempotency_key="shared-retry-1"
+    )
+
+    assert retry.task_id == original.task_id
+    assert retry.status is TaskStatus.COMPLETED
+    assert second.db.count_tasks() == 0
+    assert first.db.list_refunds("cust_001")
+
+
+def test_a_running_claim_blocks_a_second_instance(runtimes):
+    first, _ = runtimes
+    claim = first.shared.claim_idempotency(
+        user_id="cust_001", key="shared-busy-1", task_id="task_owner", stale_seconds=120
+    )
+    assert claim and claim["state"] == "claimed"
+
+    with pytest.raises(ConflictError):
+        first.run_task(user_id="cust_001", message=SMALL, idempotency_key="shared-busy-1")
+
+
+def test_stale_claim_can_be_taken_over(runtimes):
+    first, second = runtimes
+    first.shared.claim_idempotency(
+        user_id="cust_001", key="shared-stale-1", task_id="task_old", stale_seconds=5
+    )
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE shared_idempotency SET claimed_at = now() - interval '10 seconds'"
+            " WHERE idempotency_key='shared-stale-1'"
+        )
+
+    claim = second.shared.claim_idempotency(
+        user_id="cust_001", key="shared-stale-1", task_id="task_new", stale_seconds=5
+    )
+    assert claim and claim["state"] == "claimed"
+    assert claim["task_id"] == "task_new"
+
+
+def test_shared_flag_is_reported_in_health(runtimes):
+    first, _ = runtimes
+    assert first.health()["shared_store"] is True

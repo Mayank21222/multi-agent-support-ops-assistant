@@ -654,3 +654,31 @@ free/local providers. No new account, paid API, or mandatory key was introduced.
   static-plus-function deployment can solve locally.
 - Verified: `npm run a11y` (8 scans + 4 keyboard checks), `npm run smoke`
   (17/17), `pytest` (94 passed, 2 skipped), ruff, and `npm run build`.
+
+## 2026-12-09 — Milestone 26: shared Postgres ledger, screen-reader tree check, badges
+
+- **Optional shared ledger (`SHARED_DATABASE_URL`).** Added `app/shared.py` with a
+  narrow PostgreSQL mirror, so a serverless deployment no longer loses:
+  - pending approvals (the signed recovery token is stored with each row, so a
+    fresh instance can list and replay the decision);
+  - `Idempotency-Key` claims and completed responses, with a stale-claim
+    takeover, so a retry returns the original task instead of refunding twice.
+  Database approval hooks mirror on create/decide/expire outside the SQLite
+  write lock. The ledger is best-effort and never breaks the local workflow;
+  `/health` reports `shared_store`.
+- **Real integration tests.** `tests/test_shared_store.py` runs six tests
+  against a real Postgres (two runtimes with separate SQLite files): shared
+  listing, cross-instance replay, idempotent retry, busy claim, stale takeover,
+  and the health flag. CI now starts a `postgres:16-alpine` service and installs
+  `.[dev,shared]`; 100 pass, 2 skipped.
+- **Screen-reader structure check.** The axe audit now reads Chrome's
+  accessibility tree and fails on any unnamed button/link/tab/textbox/combobox
+  or when no headings are exposed.
+- **Screenshots.** Captured and inspected 11 states: completed refund with
+  history, pending approval, Approvals, Activity, Guide light/dark on desktop,
+  and New request/Approvals/Activity/Guide at 390px in both themes.
+- **README badges** for CI, live demo, Python 3.12, Node 22 and the test count.
+- Remaining boundary: tasks/events/checkpoints are still per-instance. A
+  `GET /tasks/{id}` for a task that only ever existed on a gone instance still
+  404s; full durability needs the persistent-volume deployment documented in
+  `docs/deployment.md`.

@@ -35,6 +35,9 @@ queue = [
 memory = [
   "chromadb>=0.5,<2",
 ]
+shared = [
+  "psycopg[binary]>=3.2,<4",
+]
 
 [project.scripts]
 support-ops-demo = "app.demo:main"

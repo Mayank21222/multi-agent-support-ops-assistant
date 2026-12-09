@@ -1,5 +1,11 @@
 # Multi-Agent Support and Operations Assistant
 
+[![CI](https://github.com/Mayank21222/multi-agent-support-ops-assistant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mayank21222/multi-agent-support-ops-assistant/actions/workflows/ci.yml)
+[![Live demo](https://img.shields.io/badge/demo-live-16a34a)](https://support-ops-assistant.vercel.app)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab)](https://www.python.org/downloads/)
+[![Node 22](https://img.shields.io/badge/node-22-339933)](https://nodejs.org/)
+[![Tests](https://img.shields.io/badge/tests-100%20passed%20%C2%B7%202%20skipped-16a34a)](#tests)
+
 A production-style project that shows the parts of an agent system that are easy to
 skip: **human approval for risky actions, durable state, memory scoping,
 idempotent job execution, measured evaluation, and honest failure handling.**
@@ -279,13 +285,38 @@ if you want the Gemini path. On Vercel only `/tmp` is writable, so SQLite lives
 in the function instance and resets on a cold start; `docs/deployment.md`
 explains the durable variants (Docker, Render, persistent disk/Postgres).
 
+#### Optional shared Postgres ledger
+
+Set `SHARED_DATABASE_URL` to a PostgreSQL connection string to keep two things
+shared by every instance:
+
+- pending approvals, including the signed recovery token, so the console can
+  list a decision created on another instance and replay it there;
+- completed `Idempotency-Key` results plus a short claim, so a retry returns the
+  original task instead of executing a refund twice.
+
+```bash
+pip install -e "./backend[shared]"
+SHARED_DATABASE_URL=postgresql://user:pass@host:5432/support_ops \
+  .venv/bin/python -m uvicorn app.main:create_app --factory --port 8000
+```
+
+This is a ledger, not a full task database: tasks, events and LangGraph
+checkpoints still live in local SQLite. A decision on an instance that never saw
+the task uses the approval's recovery token to rebuild the paused workflow;
+a plain `GET /tasks/{id}` on such an instance still returns 404. Use the durable
+single-host/Postgres deployment in `docs/deployment.md` if every task read must
+survive across instances.
+
 ### Tests
 
 ```bash
 .venv/bin/python -m pytest
 ```
 
-Expected: `94 passed, 2 skipped`. The suite uses temporary databases and does not touch
+Expected: `94 passed, 2 skipped` without a shared database. Set
+`TEST_SHARED_DATABASE_URL` to a Postgres URL to add six real integration tests
+(`100 passed, 2 skipped`). The suite uses temporary databases and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
 or network access is required. `.github/workflows/ci.yml` runs the backend
 correctness lint (ruff `E9`/`F`), pytest, the console type-check/build, a real
@@ -373,6 +404,9 @@ All settings are environment variables (see `backend/.env.example`).
 | `MAX_REQUEST_CHARS` | `4000` | Message length cap before the workflow runs. |
 | `DATABASE_PATH` | `var/support_ops.db` | SQLite business data (under `backend/`). |
 | `CHECKPOINT_PATH` | `var/checkpoints.db` | LangGraph checkpoints (SQLite). |
+| `SHARED_DATABASE_URL` | empty | Optional PostgreSQL ledger for approvals and `Idempotency-Key` across instances. Empty keeps SQLite only. |
+| `SHARED_CONNECT_TIMEOUT_SECONDS` | `5` | Postgres connection timeout for the shared ledger. |
+| `SHARED_CLAIM_STALE_SECONDS` | `120` | An unfinished idempotency claim older than this can be retried. |
 | `QUEUE_BACKEND` | `sqlite` | `sqlite` or `celery`. |
 | `QUEUE_MAX_ATTEMPTS` | `3` | Attempts before dead-letter. |
 | `QUEUE_BACKOFF_BASE_SECONDS` | `1.0` | Exponential base. |
@@ -427,7 +461,7 @@ run.
 | `GET` | `/admin/audit` | Recent audit-log entries. Requires `admin`. |
 | `DELETE` | `/admin/users/{user_id}/data` | Purge a user's tasks, memory, approvals and refunds. Requires `admin`. |
 | `POST` | `/evaluate` | Run the fixed task suite and write reports. Requires `admin`. |
-| `GET` | `/health` | Provider, DB, checkpointer, queue, auth mode, and serverless status. |
+| `GET` | `/health` | Provider, DB, checkpointer, queue, auth mode, serverless and shared-ledger status. |
 
 When `API_KEY` / `API_KEYS` is set, every route except `/health` and the docs
 requires `X-API-Key`. Without a key the app runs in demo mode and

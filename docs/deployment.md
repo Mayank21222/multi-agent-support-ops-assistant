@@ -96,13 +96,36 @@ curl https://<your-app>.vercel.app/api/health
   run is allowed (`/health` reports `serverless: true`). The console no longer
   embeds an evaluation runner.
 - A request that creates a task and a later request that lists tasks can land on
-  different instances. The console is a demo of the workflow, not a durable
-  store, and `Idempotency-Key` is only unique inside one instance's SQLite file.
+  different instances. Tasks, events and checkpoints are still per-instance.
 - Rebuilds and cold starts are a few seconds slower while Python dependencies
   load.
 
-For durable operation use section 3 or 4 and set `VITE_API_BASE` in the
-frontend build to the API origin.
+### Sharing approvals and idempotency across instances
+
+Set `SHARED_DATABASE_URL` to a PostgreSQL URL (Neon, Supabase, RDS, or a local
+container) to remove the two most visible cross-instance gaps:
+
+- pending approvals, with their signed recovery tokens, are mirrored and listed
+  by every instance; a decision on a fresh instance replays the paused workflow
+  from that token;
+- `Idempotency-Key` claims and completed responses are shared, so a retry does
+  not run the workflow (and refund) twice. A running claim blocks a duplicate
+  for `SHARED_CLAIM_STALE_SECONDS` (120s by default), after which it can be
+  retried in case the first instance died.
+
+Install the extra and add the variable in Vercel:
+
+```bash
+pip install -e "./backend[shared]"
+vercel env add SHARED_DATABASE_URL production
+```
+
+`/health` reports `"shared_store": true`. The ledger is deliberately narrow:
+`GET /tasks/{id}` for a task that only exists on a cold, gone instance still
+returns 404, and refund execution for an approval created elsewhere happens
+when the console replays the signed token. For fully durable reads, use section
+3 or 4 with a persistent SQLite volume and set `VITE_API_BASE` in the frontend
+build to the API origin.
 
 ## 3. Docker (durable, single host)
 

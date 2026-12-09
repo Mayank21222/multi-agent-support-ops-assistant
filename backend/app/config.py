@@ -76,6 +76,12 @@ class Settings(BaseSettings):
     # --- Storage -----------------------------------------------------------
     database_path: str = "var/support_ops.db"
     checkpoint_path: str = "var/checkpoints.db"
+    # Optional PostgreSQL ledger for approvals and idempotency across processes
+    # (for example Vercel functions). Empty keeps the zero-config SQLite mode.
+    shared_database_url: str = ""
+    shared_connect_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    # A claim older than this is treated as abandoned and can be retried.
+    shared_claim_stale_seconds: int = Field(default=120, ge=5, le=3600)
 
     # --- Queue -------------------------------------------------------------
     queue_backend: Literal["sqlite", "celery"] = "sqlite"

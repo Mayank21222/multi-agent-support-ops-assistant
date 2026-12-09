@@ -12,6 +12,21 @@ jobs:
   backend:
     name: Backend (pytest + ruff)
     runs-on: ubuntu-latest
+    env:
+      TEST_SHARED_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/shared
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: shared
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
 
@@ -22,7 +37,7 @@ jobs:
           cache-dependency-path: backend/pyproject.toml
 
       - name: Install
-        run: python -m pip install -e "./backend[dev]"
+        run: python -m pip install -e "./backend[dev,shared]"
 
       - name: Lint (correctness rules)
         run: python -m ruff check backend

@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -215,6 +215,11 @@ class Database:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._write_lock = threading.RLock()
+        # Optional cross-instance mirror hooks, installed by Runtime. They are
+        # called outside the write lock so a slow network ledger cannot block
+        # local database writers.
+        self.on_approval_created: Callable[[ApprovalRecord], None] | None = None
+        self.on_approval_decided: Callable[[str, ApprovalStatus], None] | None = None
         self.initialize()
 
     @contextmanager
@@ -804,8 +809,9 @@ class Database:
 
     # --------------------------------------------------------------- approvals
     def create_approval(self, approval: ApprovalRecord) -> ApprovalRecord:
+        created = False
         with self._write_lock, self._connect() as conn:
-            conn.execute(
+            cur = conn.execute(
                 """
                 INSERT OR IGNORE INTO approvals
                     (approval_id, task_id, thread_id, user_id, case_id, action_type,
@@ -832,8 +838,11 @@ class Database:
                     approval.decision_note,
                 ),
             )
+            created = cur.rowcount == 1
         result = self.get_approval(approval.approval_id)
         assert result is not None
+        if created and self.on_approval_created is not None:
+            self.on_approval_created(result)
         return result
 
     def get_approval(self, approval_id: str) -> ApprovalRecord | None:
@@ -891,18 +900,32 @@ class Database:
                 " WHERE approval_id=? AND status='pending'",
                 (status.value, utcnow_iso(), decided_by, note, approval_id),
             )
-            return cur.rowcount == 1
+            changed = cur.rowcount == 1
+        if changed and self.on_approval_decided is not None:
+            self.on_approval_decided(approval_id, status)
+        return changed
 
     def expire_stale_approvals(self, now: str | None = None) -> int:
         now = now or utcnow_iso()
         with self._write_lock, self._connect() as conn:
-            cur = conn.execute(
+            expired = [
+                str(row["approval_id"])
+                for row in conn.execute(
+                    "SELECT approval_id FROM approvals WHERE status='pending'"
+                    " AND expires_at IS NOT NULL AND expires_at <= ?",
+                    (now,),
+                ).fetchall()
+            ]
+            conn.execute(
                 "UPDATE approvals SET status='rejected', decided_at=?, decided_by='system',"
                 " decision_note='Approval expired before a reviewer decided.'"
                 " WHERE status='pending' AND expires_at IS NOT NULL AND expires_at <= ?",
                 (now, now),
             )
-            return cur.rowcount
+        if self.on_approval_decided is not None:
+            for approval_id in expired:
+                self.on_approval_decided(approval_id, ApprovalStatus.REJECTED)
+        return len(expired)
 
     # ---------------------------------------------------------------- refunds
     def create_refund(

@@ -307,6 +307,35 @@ async function run() {
     failures.push(`missing tab names: ${JSON.stringify(labels)}`);
     console.error(`  FAIL missing tab names: ${JSON.stringify(labels)}`);
   }
+
+  // Inspect the accessibility tree the way a screen reader sees it, not only
+  // the DOM attributes axe checks.
+  await send("Accessibility.enable");
+  const { nodes } = await send("Accessibility.getFullAXTree");
+  const interactive = new Set(["button", "link", "tab", "textbox", "combobox", "checkbox"]);
+  const unnamed = nodes.filter(
+    (node) =>
+      !node.ignored &&
+      interactive.has(node.role?.value) &&
+      !(node.name?.value ?? "").trim(),
+  );
+  if (unnamed.length === 0) {
+    console.log("  ok  no unnamed interactive controls in the accessibility tree");
+  } else {
+    const detail = unnamed.map((node) => node.role?.value).join(", ");
+    failures.push(`unnamed controls: ${detail}`);
+    console.error(`  FAIL unnamed controls in accessibility tree: ${detail}`);
+  }
+
+  const headings = nodes
+    .filter((node) => !node.ignored && node.role?.value === "heading")
+    .map((node) => (node.name?.value ?? "").trim());
+  if (headings.length > 0) {
+    console.log(`  ok  headings exposed to screen readers: ${headings.join(" / ")}`);
+  } else {
+    failures.push("no headings in the accessibility tree");
+    console.error("  FAIL no headings in the accessibility tree");
+  }
 }
 
 try {
