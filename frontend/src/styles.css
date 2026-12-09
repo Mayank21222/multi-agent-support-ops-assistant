@@ -1734,6 +1734,7 @@ details[open] > summary::before {
 @media (max-width: 980px) {
   .app {
     grid-template-columns: 1fr;
+    align-content: start;
   }
 
   .sidebar {
