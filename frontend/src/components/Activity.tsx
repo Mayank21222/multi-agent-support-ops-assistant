@@ -212,7 +212,7 @@ export default function Activity({
           className="filter"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search requests and decisions"
+          placeholder="Search activity"
           aria-label="Filter activity"
         />
         <Select value={kind} options={KIND_OPTIONS} onChange={setKind} ariaLabel="Filter activity" />

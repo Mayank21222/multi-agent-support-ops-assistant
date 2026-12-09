@@ -593,6 +593,7 @@ hr {
 }
 
 .card {
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -2248,6 +2249,7 @@ code {
    ========================================================================== */
 .guide {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 

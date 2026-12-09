@@ -7,7 +7,7 @@ const FLOW: FlowNode[] = [
   {
     title: "Customer sends a message",
     text: "For example: “Please refund ₹40 for INV-1002, I was overcharged.”",
-    tag: "Input",
+    tag: "Message",
   },
   {
     title: "The assistant reads the message",
@@ -35,7 +35,7 @@ const FLOW: FlowNode[] = [
     tag: "Rule",
     lanes: [
       { title: "Up to ₹100", text: "runs automatically" },
-      { title: "Above ₹100", text: "pauses for a human" },
+      { title: "Above ₹100", text: "pauses for a person" },
     ],
   },
   {
@@ -228,7 +228,7 @@ export default function Guide() {
             <ul className="dataflow-list">
               <li>Customers &amp; paid invoices</li>
               <li>Open cases and their notes</li>
-              <li>Knowledge-base articles</li>
+              <li>Help articles</li>
               <li>The ₹100 refund policy</li>
               <li>Facts saved with “remember…”</li>
             </ul>
@@ -241,7 +241,7 @@ export default function Guide() {
             <ul className="dataflow-list">
               <li>Who should handle this</li>
               <li>How much is actually refundable</li>
-              <li>Whether a human must approve</li>
+              <li>Whether you must approve</li>
               <li>What the customer is told</li>
             </ul>
           </div>
