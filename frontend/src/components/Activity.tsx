@@ -34,16 +34,6 @@ function atTime(value: string | null | undefined): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-/** Keep whichever copy of a task changed most recently. */
-function pickNewer(current: TaskRecord | undefined, next: TaskRecord): TaskRecord {
-  if (!current) return next;
-  const currentAt = atTime(current.updated_at);
-  const nextAt = atTime(next.updated_at);
-  if (currentAt === 0) return next;
-  if (nextAt === 0) return current;
-  return nextAt >= currentAt ? next : current;
-}
-
 function decisionTitle(approval: Approval): string {
   const verdict = approval.status === "approved" ? "Approved" : "Rejected";
   const action = approval.action_type.replace(/_/g, " ");
@@ -67,9 +57,6 @@ export default function Activity({
   onOpenTask?: (task: TaskView) => void;
 }) {
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
-  // Everything this tab has ever seen; the list only grows, so nothing the
-  // reviewer just created can disappear between polls.
-  const seenTasks = useRef(new Map<string, TaskRecord>());
   const knownRef = useRef<TaskView[]>(knownTasks);
   knownRef.current = knownTasks;
   const [approvals, setApprovals] = useState<Approval[]>([]);
@@ -82,23 +69,20 @@ export default function Activity({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [taskList, approvalList] = await Promise.all([
-        api<TaskRecord[]>("/tasks?limit=100"),
-        api<Approval[]>("/approvals"),
-      ]);
-      const merged = seenTasks.current;
-      for (const task of taskList) {
-        merged.set(task.task_id, pickNewer(merged.get(task.task_id), task));
-      }
-      for (const task of knownRef.current) {
-        merged.set(task.task_id, pickNewer(merged.get(task.task_id), task));
-      }
-      setTasks(
-        [...merged.values()]
-          .sort((a, b) => atTime(b.created_at) - atTime(a.created_at))
-          .slice(0, 200),
+      // Activity is scoped to this browser session: a browser refresh starts a
+      // new session, so server history from an earlier session must not appear
+      // here. Only the requests this browser already knows about are shown.
+      const knownIds = new Set(knownRef.current.map((task) => task.task_id));
+      const approvalList = await api<Approval[]>("/approvals");
+      const sessionApprovals = approvalList.filter((approval) =>
+        knownIds.has(approval.task_id),
       );
-      setApprovals(approvalList);
+      const sessionTasks = knownRef.current
+        .map((task) => task as TaskRecord)
+        .sort((a, b) => atTime(b.created_at) - atTime(a.created_at))
+        .slice(0, 200);
+      setTasks(sessionTasks);
+      setApprovals(sessionApprovals);
       setError(null);
     } catch (err) {
       setError((err as Error).message);
@@ -294,7 +278,7 @@ export default function Activity({
       </ul>
 
       <p className="muted small activity-foot">
-        Totals cover the last 100 requests and every approval recorded on this instance.
+        Totals cover the requests and approvals in this browser session.
       </p>
     </Card>
   );
