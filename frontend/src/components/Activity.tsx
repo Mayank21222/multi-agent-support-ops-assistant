@@ -38,16 +38,26 @@ function atTime(value: string | null | undefined): number {
 function ownerLabel(task: TaskRecord): string {
   if (task.worker === "billing" || task.route === "billing_worker") return "Billing";
   if (task.worker === "technical" || task.route === "technical_worker") return "Technical";
-  if (task.route === "clarify") return "Clarification";
+  if (task.route === "clarify") return "More detail";
   if (task.route === "respond") return "Direct answer";
   const fallback = task.worker || task.route || "Handled";
   const words = fallback.replace(/_(worker|agent)$/i, "").replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+const ACTION_LABELS: Record<string, string> = {
+  refund: "refund",
+  billing_lookup: "billing check",
+  troubleshoot: "help-article search",
+};
+
+function actionLabel(actionType: string): string {
+  return ACTION_LABELS[actionType] ?? actionType.replace(/_/g, " ");
+}
+
 function decisionTitle(approval: Approval): string {
   const verdict = approval.status === "approved" ? "Approved" : "Rejected";
-  const action = approval.action_type.replace(/_/g, " ");
+  const action = actionLabel(approval.action_type);
   return approval.amount_inr == null
     ? `${verdict} ${action}`
     : `${verdict} ${money(approval.amount_inr)} ${action}`;
@@ -188,7 +198,7 @@ export default function Activity({
     } catch (err) {
       setError(
         err instanceof ApiError && err.status === 404
-          ? "This request belonged to an earlier session that has ended. Send it again from the New request tab to see it here."
+          ? "This request belonged to an earlier conversation that has ended. Send it again from the New request tab to see it here."
           : (err as Error).message,
       );
     } finally {
@@ -198,8 +208,8 @@ export default function Activity({
 
   return (
     <Card
-      title="Activity"
-      subtitle="Every request and every approval decision in one timeline, newest first."
+      title="This conversation"
+      subtitle="Every request and every approval decision in this conversation, newest first."
     >
       <div className="metrics activity-summary">
         <Metric label="Requests" value={totals.requests} />
@@ -227,8 +237,8 @@ export default function Activity({
       {loading && feed.length === 0 && <ListSkeleton rows={4} />}
       {!loading && feed.length === 0 && (
         <Empty>
-          Nothing has happened yet. Send a request from the <strong>New request</strong> tab and it
-          will appear here with its outcome.
+          Nothing has happened in this conversation yet. Send a request from the <strong>New request</strong>{" "}
+          tab and it will appear here with its outcome.
         </Empty>
       )}
       {feed.length > 0 && visible.length === 0 && (
@@ -291,7 +301,7 @@ export default function Activity({
       </ul>
 
       <p className="muted small activity-foot">
-        Totals cover the requests and approvals in this browser session.
+        Totals cover the requests and approvals in this conversation.
       </p>
     </Card>
   );

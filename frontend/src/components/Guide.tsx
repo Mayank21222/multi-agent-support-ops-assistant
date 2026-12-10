@@ -54,7 +54,7 @@ const STATS = [
   { value: "4", label: "sample customers" },
   { value: "7", label: "paid invoices" },
   { value: "3", label: "open support cases" },
-  { value: "8", label: "knowledge-base articles" },
+  { value: "8", label: "help articles" },
   { value: "₹100", label: "refund limit without approval" },
 ];
 
@@ -62,16 +62,16 @@ const FIXED = [
   "4 customers, their plans and member-since dates",
   "7 paid invoices with fixed amounts and descriptions",
   "3 open cases with their earlier troubleshooting notes",
-  "8 knowledge-base articles matched by keyword",
+  "8 help articles matched by keyword",
   "The ₹100 limit above which a person must approve",
 ];
 
 const CHANGING = [
   "Refunds sent, with confirmation numbers",
   "Approvals you approve or reject, and the reviewer note",
-  "New requests and auto-created case IDs",
+  "New requests and the case numbers created for them",
   "Facts saved with “remember that I prefer email…”",
-  "Your conversation, on screen until you reload or start a new session",
+  "Your conversation, on screen until you reload or start a new conversation",
 ];
 
 const INVOICES = [
@@ -116,7 +116,7 @@ const LIMITS = [
   {
     limit: "Only the listed customers and invoices exist",
     handling:
-      "Use the IDs in the tables below. An unknown customer or invoice gets a “not found” reply instead of an invented record.",
+      "Use the customer and invoice numbers in the tables below. An unknown customer or invoice gets a “not found” reply instead of an invented record.",
   },
   {
     limit: "Refunds above ₹100 need a person",
@@ -146,12 +146,12 @@ const LIMITS = [
   {
     limit: "Hosted demo records can reset",
     handling:
-      "The conversation stays on screen until you reload or choose New session, and the host may reset its records. Save anything you need before leaving.",
+      "The conversation stays on screen until you reload or choose New conversation, and the host may reset its records. Save anything you need before leaving.",
   },
   {
-    limit: "Hosted demo keeps records on one instance",
+    limit: "Hosted demo keeps records on one server",
     handling:
-      "On the hosted demo, saved requests and approvals live on whichever server instance handled them and may disappear after a restart. For a durable copy, run the app locally with the Postgres override or set SHARED_DATABASE_URL.",
+      "On the hosted demo, saved requests and approvals live on whichever server handled them and may disappear after a restart. For a lasting copy, run the app on your own computer.",
   },
 ];
 
@@ -217,7 +217,7 @@ export default function Guide() {
           ))}
         </ol>
         <p className="muted small guide-controls">
-          <strong>Refresh</strong> only syncs the tabs with the latest updates · <strong>New session</strong>{" "}
+          <strong>Refresh</strong> only syncs the tabs with the latest updates · <strong>New conversation</strong>{" "}
           clears the conversation on screen · reloading the page also starts fresh · sun/moon toggles
           the theme.
         </p>

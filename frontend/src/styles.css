@@ -384,6 +384,10 @@ hr {
   overflow-wrap: anywhere;
 }
 
+.storage-note {
+  display: block;
+}
+
 .facts code {
   background: rgba(255, 255, 255, 0.08);
   border-color: transparent;
@@ -2906,11 +2910,6 @@ code {
 .chat-context-note {
   flex: 1 1 100%;
   margin-top: 2px;
-}
-
-.chat-session {
-  margin-left: auto;
-  align-self: flex-end;
 }
 
 .chat-thread {

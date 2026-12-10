@@ -25,7 +25,7 @@ function pretty(value: string | null | undefined): string {
 function ownerLabel(task: TaskView): string {
   if (task.worker === "billing" || task.route === "billing_worker") return "Billing";
   if (task.worker === "technical" || task.route === "technical_worker") return "Technical";
-  if (task.route === "clarify") return "Clarification";
+  if (task.route === "clarify") return "More detail";
   if (task.route === "respond") return "Direct answer";
   return pretty(task.worker || task.route);
 }
@@ -58,7 +58,7 @@ export default function TaskCard({ task, onUpdate }: {
 
   function decisionMessage(updated: TaskView, replayed: boolean): string {
     const prefix = replayed
-      ? "This request came from an earlier session and was rebuilt; "
+      ? "This request was restored from an earlier conversation; "
       : "";
     if (updated.status === "rejected") return `${prefix}the refund was declined; no money was sent.`;
     return `${prefix}your decision was saved — the request is now ${statusLabel(updated.status).toLowerCase()}.`;
@@ -94,7 +94,7 @@ export default function TaskCard({ task, onUpdate }: {
       }
       setError(
         err instanceof ApiError && err.status === 404
-          ? "This approval was opened in a different session and can no longer be updated. Please send the request again and decide it right away."
+          ? "This approval was opened in a different conversation and can no longer be updated. Please send the request again and decide it right away."
           : (err as Error).message,
       );
     } finally {
@@ -113,7 +113,7 @@ export default function TaskCard({ task, onUpdate }: {
         body: JSON.stringify({ message: clarification, user_id: task.user_id }),
       });
       setAnswer("");
-      toast.push("Clarification sent.", "success");
+      toast.push("Answer sent.", "success");
       onUpdate?.(updated);
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
@@ -125,13 +125,13 @@ export default function TaskCard({ task, onUpdate }: {
             method: "POST",
             body: JSON.stringify({
               user_id: task.user_id,
-              message: `${task.request}\n\nClarification: ${clarification}`,
+              message: `${task.request}\n\nMore detail: ${clarification}`,
               case_id: task.case_id || undefined,
             }),
           });
           setAnswer("");
           toast.push(
-            "The earlier session had ended, so a new request was created with your answer added.",
+            "The earlier conversation had ended, so a new request was created with your answer added.",
             "info",
           );
           onUpdate?.(rebuilt);
@@ -153,13 +153,13 @@ export default function TaskCard({ task, onUpdate }: {
 
       {needsAnswer && task.clarification_question && (
         <Notice tone="info">
-          <strong>Clarification needed.</strong> {task.clarification_question}
+          <strong>More detail needed.</strong> {task.clarification_question}
           <div className="inline-form">
             <input
               value={answer}
               onChange={(event) => setAnswer(event.target.value)}
-              placeholder="Your clarification"
-              aria-label="Your clarification"
+              placeholder="Your answer"
+              aria-label="Your answer"
               onKeyDown={(event) => {
                 if (event.key === "Enter") void continueTask();
               }}
@@ -182,7 +182,7 @@ export default function TaskCard({ task, onUpdate }: {
           requested and is waiting for a person to decide.
           <p className="muted">Reason: {approval.reason}</p>
           <p className="muted small">
-            Approval <code>{approval.approval_id}</code> · requested{" "}
+            Approval number <code>{approval.approval_id}</code> · requested{" "}
             {relativeTime(approval.requested_at)}
           </p>
           <div className="inline-form">
@@ -240,7 +240,8 @@ export default function TaskCard({ task, onUpdate }: {
 
       {approval && approval.status !== "pending" && (
         <p className="muted small">
-          Approval <code>{approval.approval_id}</code> {statusLabel(approval.status).toLowerCase()}{" "}
+          Approval number <code>{approval.approval_id}</code>{" "}
+          {statusLabel(approval.status).toLowerCase()}{" "}
           by {approval.decided_by ?? "a reviewer"}
           {approval.decision_note ? ` — ${approval.decision_note}` : ""}
         </p>
@@ -254,9 +255,9 @@ export default function TaskCard({ task, onUpdate }: {
 
         <div className="task-details-body">
           <div className="task-top">
-            <span className="muted small">Request ID</span>
+            <span className="muted small">Request number</span>
             <code className="task-id">{task.task_id}</code>
-            <CopyButton value={task.task_id} label="Copy request ID" />
+            <CopyButton value={task.task_id} label="Copy request number" />
             <span className="muted small">
               <time dateTime={task.created_at} title={timestamp(task.created_at)}>
                 {relativeTime(task.created_at)}

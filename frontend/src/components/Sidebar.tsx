@@ -130,20 +130,26 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
                 </dd>
               </div>
               <div>
-                <dt>Saved history</dt>
+                <dt>Saved records</dt>
                 <dd>{health.database ? "available" : "unavailable"}</dd>
               </div>
               <div>
-                <dt>Storage</dt>
+                <dt>Saved on</dt>
                 <dd>
-                  {health.shared_store ? "shared" : "this device only"}
+                  {health.shared_store
+                    ? "shared across servers"
+                    : health.serverless
+                      ? "this server only"
+                      : "this device"}
                   {!health.shared_store && (
-                    <span className="muted small"> · resets on restart</span>
+                    <span className="muted small storage-note">
+                      {health.serverless ? "cleared when idle" : "kept between visits"}
+                    </span>
                   )}
                 </dd>
               </div>
               <div>
-                <dt>Work in progress</dt>
+                <dt>Requests in progress</dt>
                 <dd>
                   {health.queue_pending} waiting
                   {health.queue_running ? ` · ${health.queue_running} in progress` : ""}

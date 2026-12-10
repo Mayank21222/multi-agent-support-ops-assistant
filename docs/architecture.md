@@ -205,7 +205,8 @@ broker can deliver a message more than once.
   `API_KEYS` accepts `key` (admin) or `key:reviewer` / `key:operator`. Routes are
   guarded by role, but there is no per-user login, session, or key rotation UI.
   With no keys configured the API is a public, unauthenticated demo and
-  `X-User-Id` only scopes reads.
+  `X-User-Id` scopes customer data: task reads and writes, approval lists and
+  decisions, saved memory and continuation idempotency.
 - Prompt-injection text is treated as data; policy lives outside the model.
 - Sensitive request previews are masked/truncated in events.
 - `GEMINI_API_KEY` is read from the environment (`.env` locally, project
@@ -213,10 +214,22 @@ broker can deliver a message more than once.
   header, and excluded from `describe`, task rows and logs.
 - The console is a static SPA on a different origin, so the API sends CORS
   headers. Set `CORS_ALLOW_ORIGINS` to explicit origins for a private deployment.
+- Every API response carries `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
+  `Permissions-Policy: camera=(), microphone=(), geolocation=()` and
+  `Cache-Control: no-store`, plus `Content-Security-Policy: frame-ancestors
+  'none'`; the nginx console image repeats the static-bundle headers. These are
+  browser hardening, not authentication.
+- Task reads, task creation and continuation, approval lists and decisions,
+  approval replay, and memory routes honour a supplied `X-User-Id`: a mismatch
+  returns `403` for a write or `404` for a read, so a caller who opts into
+  identity scoping cannot reach another customer's data. Without the header the
+  demo remains permissive; this is scoping, not authentication.
 - API keys are compared in constant time; CORS preflight requests are exempt
-  because they never carry the key. The in-process rate limiter bounds requests
-  per client but is not shared across replicas, so edge rate limiting is still
-  required for a multi-instance deployment.
+  because they never carry the key. The rate limiter bounds requests per client,
+  shared through SQLite across local worker processes and through the shared
+  ledger across instances; serverless instances with separate files still need
+  edge rate limiting.
 - Request bodies above `MAX_REQUEST_BYTES` are rejected with `413` before the
   workflow runs; message length is capped separately by `MAX_REQUEST_CHARS`.
 - The API binds to localhost by default in docs; Docker binds 0.0.0.0 for the
@@ -234,7 +247,8 @@ broker can deliver a message more than once.
 5. Run the full Ollama suite in CI with a pinned model and record variance
    across seeds/temperatures.
 6. Add OpenTelemetry traces and shared rate-limit counters instead of only
-   structured logs and a per-process token bucket.
+   structured logs and a request limit shared through SQLite (or the shared
+   ledger).
 
 ## 11. High-level design (HLD)
 
@@ -380,7 +394,12 @@ The graph is compiled once at startup; `finalize → memory_update → END` and
   Expired approvals are rejected during reconciliation and again in the tool.
 - The local queue claims due jobs with a lease and worker id, heartbeats while a
   handler runs, and recovers jobs whose lease expired so a crashed process does
-  not leave a job `running` forever.
+  not leave a job `running` forever. Handlers are additionally bounded by
+  `QUEUE_HANDLER_TIMEOUT_SECONDS`; a timeout fails the attempt so it can retry
+  or dead-letter instead of renewing the lease forever. Duplicate enqueue races
+  return the winner's job from the unique index rather than raising.
+- Local backups go through SQLite's online backup API, not a file copy, so a
+  WAL-mode database's newest committed pages are included in `.bak`.
 - Health checks are cached (provider 30s, evaluation providers 60s) so polling
   the console does not repeatedly call the model provider. `/metrics` exposes
   counters plus task/job/memory counts; `/admin/reconcile` is idempotent.

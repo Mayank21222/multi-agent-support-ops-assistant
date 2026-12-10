@@ -182,6 +182,38 @@ async function openTab(name) {
   await new Promise((resolve) => setTimeout(resolve, 400));
 }
 
+// Words that only make sense to an engineer. None of them may reach a screen.
+const BANNED_JARGON = [
+  "API",
+  "Postgres",
+  "SQLite",
+  "SHARED_DATABASE_URL",
+  "serverless",
+  "sessionStorage",
+  "knowledge-base",
+  "checkpoint",
+  "endpoint",
+  "JSON",
+  "instance",
+  "backend",
+  "frontend",
+  "provider",
+  "queue",
+  "LLM",
+  "agent",
+  "session",
+  "ID",
+];
+
+async function checkPlain(label) {
+  const found = await evaluate(`(() => {
+    const text = document.body.innerText;
+    const banned = ${JSON.stringify(BANNED_JARGON)};
+    return banned.filter((word) => new RegExp("\\\\b" + word + "\\\\b", "i").test(text));
+  })()`);
+  check(found.length === 0, `${label}: no technical jargon on screen (${found.join(", ") || "none"})`);
+}
+
 async function main() {
   const version = await waitForDevTools();
   ws = new WebSocket(version.webSocketDebuggerUrl);
@@ -230,6 +262,7 @@ async function main() {
   console.log(`Smoke testing ${BASE}`);
   await waitFor("document.querySelectorAll('[role=\"tab\"]').length === 4", "four tabs render");
   await waitFor("!!document.querySelector('.chat-composer textarea')", "request form renders");
+  await checkPlain("request");
 
   // A completed refund, including the plain-language history.
   await sendMessage("Please refund ₹40 for invoice INV-1002 because I was overcharged.");
@@ -269,7 +302,7 @@ async function main() {
   const badgeAfter = await evaluate(
     "parseInt(document.querySelector('#nav-approvals .nav-badge')?.textContent ?? '0', 10) || 0",
   );
-  check(badgeAfter >= 1, "badge survives an instance that cannot list approvals");
+  check(badgeAfter >= 1, "badge survives a server that cannot list approvals");
   await send("Network.setBlockedURLs", { urls: [] });
 
   await openTab("Approvals");
@@ -278,10 +311,11 @@ async function main() {
     `(() => {
       const facts = [...document.querySelectorAll('.approval-facts dt')]
         .map((node) => node.textContent.trim().toLowerCase());
-      return document.body.innerText.toLowerCase().includes('reason:') && facts.includes('needs approval above');
+      return document.body.innerText.toLowerCase().includes('reason:') && facts.includes('approval needed over');
     })()`,
     "approval explains why it exists",
   );
+  await checkPlain("approvals");
 
   const rejected = await evaluate(`(() => {
     const button = [...document.querySelectorAll('.approval button')]
@@ -305,9 +339,11 @@ async function main() {
     "['declined', 'rejected'].some((word) => document.body.innerText.toLowerCase().includes(word))",
     "activity shows the declined outcome",
   );
+  await checkPlain("activity");
 
   await openTab("Guide");
   await waitFor("document.body.innerText.includes('How it works, step by step')", "guide tab renders");
+  await checkPlain("guide");
 
   // True phone width: no horizontal overflow.
   await send("Emulation.setDeviceMetricsOverride", {

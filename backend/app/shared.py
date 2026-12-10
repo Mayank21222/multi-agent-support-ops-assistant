@@ -351,6 +351,15 @@ class SharedStore:
         try:
             with self._connect() as conn:
                 conn.execute("DELETE FROM shared_tasks WHERE user_id=%s", (user_id,))
+                # Erasure must also cover the recovery/retry mirrors, otherwise
+                # a later retry on a sibling instance can revive a task whose
+                # local rows were just deleted.
+                conn.execute(
+                    "DELETE FROM shared_approvals WHERE user_id=%s", (user_id,)
+                )
+                conn.execute(
+                    "DELETE FROM shared_idempotency WHERE user_id=%s", (user_id,)
+                )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Shared user purge failed: %s", exc)
 

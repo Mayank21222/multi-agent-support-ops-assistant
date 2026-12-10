@@ -12,6 +12,7 @@ import os
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from queue import Empty, Queue
 from typing import Any
 
 from ..config import Settings
@@ -109,6 +110,38 @@ class LocalJobWorker:
         delay = self.settings.queue_backoff_base_seconds * (2 ** max(attempt_number - 1, 0))
         return min(delay, self.settings.queue_backoff_cap_seconds)
 
+    def _run_handler(self, handler: JobHandler, job: JobRecord, attempt_number: int) -> Any:
+        """Run a handler under ``queue_handler_timeout_seconds``.
+
+        A hung handler would otherwise keep its own heartbeat alive forever and
+        hold the job in ``running`` until the process dies. The handler runs on a
+        daemon thread so a timeout can release the job (and let the retry or
+        dead-letter path proceed); Python cannot forcibly stop the thread, so a
+        side-effectful handler must still be idempotent.
+        """
+        timeout = self.settings.queue_handler_timeout_seconds
+        outcome: Queue = Queue(maxsize=1)
+
+        def _target() -> None:
+            try:
+                outcome.put(("ok", handler(job.payload, attempt_number)))
+            except BaseException as exc:  # noqa: BLE001 - re-raised by the caller
+                outcome.put(("error", exc))
+
+        runner = threading.Thread(
+            target=_target, name=f"job-handler-{job.job_id}", daemon=True
+        )
+        runner.start()
+        try:
+            kind, value = outcome.get(timeout=timeout)
+        except Empty as exc:
+            raise TimeoutError(
+                f"Handler for {job.job_type!r} exceeded {timeout:g}s"
+            ) from exc
+        if kind == "error":
+            raise value
+        return value
+
     def run_once(self, now: datetime | None = None) -> JobRun | None:
         current = now or self.clock()
         claimed = self.queue.claim_due(current.isoformat(timespec="milliseconds"))
@@ -148,7 +181,7 @@ class LocalJobWorker:
         heartbeat_thread = threading.Thread(target=_heartbeat, daemon=True)
         heartbeat_thread.start()
         try:
-            result = handler(job.payload, attempt_number)
+            result = self._run_handler(handler, job, attempt_number)
             if not isinstance(result, dict):
                 result = {"result": result}
             updated = self.queue.complete(job.job_id, attempt_number, result)

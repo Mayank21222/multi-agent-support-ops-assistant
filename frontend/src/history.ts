@@ -128,7 +128,7 @@ function stepFor(entry: LogEntry): HistoryStep | null {
     event === "invalid_worker_output" ||
     event === "result_invalid"
   ) {
-    return make("Handled with a safe fallback", "warn");
+    return make("Handled safely", "warn");
   }
 
   return null;

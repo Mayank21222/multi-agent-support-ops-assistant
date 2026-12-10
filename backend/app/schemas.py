@@ -208,12 +208,28 @@ class ApprovalDecisionRequest(BaseModel):
     decided_by: str = Field(default="reviewer", min_length=1, max_length=80)
     note: str = Field(default="", max_length=1000)
 
+    @field_validator("decided_by")
+    @classmethod
+    def _strip_decided_by(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("decided_by must not be blank")
+        return value
+
 
 class ApprovalReplayRequest(BaseModel):
     token: str = Field(min_length=20, max_length=20000)
     decision: Literal["approve", "reject"]
     decided_by: str = Field(default="reviewer", min_length=1, max_length=80)
     note: str = Field(default="", max_length=1000)
+
+    @field_validator("decided_by")
+    @classmethod
+    def _strip_decided_by(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("decided_by must not be blank")
+        return value
 
 
 class TaskCreateRequest(BaseModel):

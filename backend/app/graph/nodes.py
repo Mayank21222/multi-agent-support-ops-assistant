@@ -963,7 +963,7 @@ def technical_worker_node(state: WorkflowState, deps: GraphDeps) -> Command:
         )
         result = _fail_result(
             "technical",
-            "The troubleshooting knowledge-base tool is unavailable, so I could not produce verified steps.",
+            "The troubleshooting help-article search is unavailable, so I could not produce verified steps.",
             exc.code,
             exc.message,
         )
@@ -976,9 +976,7 @@ def technical_worker_node(state: WorkflowState, deps: GraphDeps) -> Command:
     ]
     detail = ""
     if prior_context:
-        detail = "Saved case context: " + "; ".join(
-            f"{fact.key}={fact.value}" for fact in prior_context[:2]
-        )
+        detail = "Used the details already saved for this case."
     summary = f"Troubleshooting steps for {kb['title'].lower()}."
     result = WorkerResult(
         worker="technical",
@@ -991,7 +989,7 @@ def technical_worker_node(state: WorkflowState, deps: GraphDeps) -> Command:
                 action_type="troubleshoot",
                 status=ActionStatus.INFO,
                 confirmed=True,
-                summary=f"Read-only knowledge-base lookup: {kb['title']}.",
+                summary=f"Searched the help articles for {kb['title'].lower()}.",
                 details={"topic": kb["topic"]},
             )
         ],

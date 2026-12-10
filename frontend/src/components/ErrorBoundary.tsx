@@ -26,7 +26,7 @@ export default class ErrorBoundary extends Component<
             <div className="card" role="alert">
               <h1>Something in the console broke</h1>
               <p className="muted">
-                Nothing was sent to the API from this screen. Reloading starts a
+                Nothing was sent to the service from this screen. Reloading starts a
                 fresh session; if the error repeats, copy the message below.
               </p>
               <pre className="code-block">{this.state.error.message}</pre>

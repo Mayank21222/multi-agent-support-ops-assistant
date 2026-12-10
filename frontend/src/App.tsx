@@ -30,7 +30,7 @@ const SECTIONS: Record<Tab, { title: string; description: string }> = {
   },
   activity: {
     title: "Activity",
-    description: "Every request and approval decision in this session, newest first.",
+    description: "See what happened to each request and decision, newest first.",
   },
 };
 
@@ -189,7 +189,7 @@ function Console() {
         setHealthError((healthResult.reason as Error).message);
         if (!silent) {
           toast.push(
-            "Refresh could not reach the API. The conversation saved in this browser is untouched.",
+            "Refresh could not reach the service. The conversation saved in this browser is untouched.",
             "error",
           );
         }
@@ -248,7 +248,7 @@ function Console() {
     }
     setRefreshSignal((current) => current + 1);
     void refresh();
-    toast.push("New session started — the conversation and context on screen were cleared.", "info");
+    toast.push("New conversation started — the conversation and activity on screen were cleared.", "info");
   }, [applyTask, refresh, toast]);
 
   useEffect(() => {
@@ -344,7 +344,6 @@ function Console() {
               setRefreshSignal((current) => current + 1);
               void refresh();
             }}
-            onNewSession={requestNewSession}
             onUserChange={setUserId}
             onCaseChange={setCaseId}
           />
@@ -414,7 +413,7 @@ function Console() {
                     setKeyDraft(getApiKey() ?? "");
                     setKeyDialogOpen(true);
                   }}
-                  title="Set the API key for this tab (overrides the build-time key)"
+                  title="Set the access key for this tab (only needed when the demo is locked)"
                 >
                   <span>Key</span>
                 </button>
@@ -439,10 +438,10 @@ function Console() {
               <button
                 className="btn btn-ghost"
                 onClick={requestNewSession}
-                title="Start a new session: asks first, then clears the saved conversation and context"
+                title="Start a new conversation: asks first, then clears the saved conversation and context"
               >
                 <IconPlus size={15} />
-                <span>New session</span>
+                <span>New conversation</span>
               </button>
               {checkedAt && (
                 <span className="tiny muted">
@@ -457,7 +456,7 @@ function Console() {
               className="banner"
               role="dialog"
               aria-modal="true"
-              aria-label="API key for this tab"
+              aria-label="Access key for this tab"
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   setKeyDialogOpen(false);
@@ -465,8 +464,8 @@ function Console() {
               }}
             >
               <span>
-                <strong>API key for this tab.</strong> Stored in sessionStorage only; leave blank to
-                use the build-time key (if any).
+                <strong>Access key for this tab.</strong> It stays in this browser tab only; leave
+                blank to use the default key, if one was set up.
               </span>
               <input
                 type="password"
@@ -474,7 +473,7 @@ function Console() {
                 ref={keyInputRef}
                 autoFocus
                 onChange={(event) => setKeyDraft(event.target.value)}
-                placeholder="paste API key"
+                placeholder="paste access key"
                 style={{ width: "100%", marginTop: "0.5rem" }}
                 autoComplete="off"
               />
@@ -484,7 +483,7 @@ function Console() {
                   onClick={() => {
                     setApiKey(keyDraft);
                     setKeyDialogOpen(false);
-                    toast.push("API key saved for this tab.", "info");
+                    toast.push("Access key saved for this tab.", "info");
                   }}
                 >
                   Save
@@ -495,7 +494,7 @@ function Console() {
                     setApiKey(null);
                     setKeyDraft("");
                     setKeyDialogOpen(false);
-                    toast.push("API key cleared for this tab.", "info");
+                    toast.push("Access key cleared for this tab.", "info");
                   }}
                 >
                   Clear
@@ -511,8 +510,8 @@ function Console() {
             <div className="banner banner-warn confirm-clear" role="alert">
               <IconAlert size={16} />
               <span>
-                <strong>Start a new session?</strong> This clears the conversation and context on
-                screen. Requests and approvals already sent are kept in the history.
+                <strong>Start a new conversation?</strong> This clears the conversation and the
+                activity list on screen. Earlier requests stay saved by the demo.
               </span>
               <div className="inline-form">
                 <button className="btn btn-reject" onClick={startNewSession}>
@@ -560,8 +559,8 @@ function Console() {
               are fictional.
             </span>
             <span>
-              A browser refresh starts a new session · Refresh only syncs every tab ·
-              New session clears it.
+              Reloading starts a fresh conversation · Refresh only syncs tabs ·
+              New conversation clears it.
             </span>
           </footer>
         </div>

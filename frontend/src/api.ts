@@ -2,11 +2,16 @@
 // console only renders responses and forwards reviewer decisions.
 
 const BASE = (import.meta.env.VITE_API_BASE ?? "/api").replace(/\/$/, "");
-const ENV_API_KEY = (import.meta.env.VITE_API_KEY as string | undefined)?.trim() || undefined;
 const KEY_STORAGE = "support-ops.api-key";
 const DEFAULT_TIMEOUT_MS = 130_000;
 
-/** Read the API key from this tab's storage, falling back to the build-time key. */
+/**
+ * Read the access key typed into this tab.
+ *
+ * There is deliberately no build-time key: anything in a static bundle is
+ * public, so a deployment that needs a key asks the reviewer to paste it at
+ * runtime and keeps it in this tab only.
+ */
 export function getApiKey(): string | undefined {
   try {
     const stored = sessionStorage.getItem(KEY_STORAGE)?.trim();
@@ -14,7 +19,7 @@ export function getApiKey(): string | undefined {
   } catch {
     /* storage may be unavailable */
   }
-  return ENV_API_KEY;
+  return undefined;
 }
 
 /** Store or clear the API key used for this tab. */
@@ -41,25 +46,59 @@ export class ApiError extends Error {
   }
 }
 
+function plainValidation(message: string): string {
+  return message
+    .replace(
+      /^String should have at least (\d+) characters?$/i,
+      "must be at least $1 characters long",
+    )
+    .replace(
+      /^String should have at most (\d+) characters?$/i,
+      "must be at most $1 characters long",
+    )
+    .replace(/^Field required$/i, "is required")
+    .replace(/^String should match pattern.*$/i, "has an unexpected format")
+    .replace(/^Input should be .*$/i, "is not valid");
+}
+
 function describeDetail(detail: unknown): string {
   if (typeof detail === "string") return detail;
-  // FastAPI validation errors are a list of {loc, msg, type}.
+  // Validation errors are a list of {loc, msg, type}.
   if (Array.isArray(detail)) {
     const parts = detail
       .map((item) => {
         if (!item || typeof item !== "object") return null;
         const entry = item as { loc?: unknown[]; msg?: string };
-        const field = Array.isArray(entry.loc) ? entry.loc.filter((part) => part !== "body").join(".") : "";
-        return entry.msg ? `${field ? `${field}: ` : ""}${entry.msg}` : null;
+        const field = Array.isArray(entry.loc)
+          ? entry.loc
+              .filter((part) => part !== "body")
+              .join(".")
+              .replace(/_/g, " ")
+          : "";
+        return entry.msg
+          ? `${field ? `${field}: ` : ""}${plainValidation(entry.msg)}`
+          : null;
       })
       .filter(Boolean);
     if (parts.length > 0) return parts.join("; ");
   }
-  try {
-    return JSON.stringify(detail);
-  } catch {
-    return String(detail);
+  return "";
+}
+
+/** Turn an HTTP status and any server detail into a sentence a person can act on. */
+function friendlyError(status: number, detail: unknown): string {
+  const text = describeDetail(detail).trim();
+  if (status === 401) return "The access key is missing or not valid.";
+  if (status === 403) {
+    return text && text !== "Forbidden" ? text : "You do not have access to that.";
   }
+  if (status === 404) {
+    return text && text !== "Not Found" ? text : "That item could not be found.";
+  }
+  if (status === 413) return "The message is too long. Shorten it and try again.";
+  if (status === 429) return "Too many requests. Wait a moment and try again.";
+  if (status >= 500) return "The service had a problem. Please try again shortly.";
+  return text || "Something went wrong. Please try again.";
 }
 
 export async function api<T>(
@@ -88,9 +127,12 @@ export async function api<T>(
     response = await fetch(`${BASE}${path}`, { ...rest, headers, signal: controller.signal });
   } catch (error) {
     if ((error as Error).name === "AbortError") {
-      throw new ApiError(0, `The API did not answer within ${Math.round(timeoutMs / 1000)}s.`);
+      throw new ApiError(
+        0,
+        `The service did not answer within ${Math.round(timeoutMs / 1000)}s. Please try again.`,
+      );
     }
-    throw new ApiError(0, `Cannot reach the API: ${(error as Error).message}`);
+    throw new ApiError(0, "We could not reach the service. Check that it is running and try again.");
   } finally {
     window.clearTimeout(timer);
   }
@@ -103,7 +145,7 @@ export async function api<T>(
     } catch {
       // Non-JSON error body (proxy or platform error): keep the status text.
     }
-    throw new ApiError(response.status, `${response.status}: ${describeDetail(detail)}`);
+    throw new ApiError(response.status, friendlyError(response.status, detail));
   }
 
   if (response.status === 204) {
@@ -118,7 +160,7 @@ export async function api<T>(
     // readable message instead of an unhandled SyntaxError in the React tree.
     throw new ApiError(
       response.status,
-      `${response.status}: The API returned a non-JSON response.`,
+      "The service returned an unexpected response. Please try again.",
     );
   }
 }

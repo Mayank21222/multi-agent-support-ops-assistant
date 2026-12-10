@@ -301,10 +301,12 @@ of the third option closes the menu and keeps focus on the trigger, and the
 - SQLite is single-writer; the demo intentionally avoids an external database.
 - Celery, PostgreSQL, and Chroma adapters are implemented but not part of the
   default tested path.
-- The React console ships without its own authentication; `VITE_API_KEY` is
-  embedded in the static bundle, so put the console behind an auth proxy before
-  real use.
-- Rate limiting is per process, not shared across replicas.
+- The React console ships without its own authentication and has no build-time
+  access key (anything in a static bundle is public); reviewers paste a key into
+  the console at runtime. Put the console behind an auth proxy before real use.
+- Rate limiting is shared through SQLite across local worker processes and
+  through the shared ledger across instances; serverless instances with separate
+  files still enforce their own budget.
 - The Vercel deployment stores SQLite in `/tmp` per function instance, so data
   resets on a cold start. Use Docker/Render with a persistent volume for
   durability.
@@ -802,3 +804,111 @@ without an external account, and finish the manual accessibility follow-up.
 - **Key dialog accessibility**: added `aria-modal`, `autoFocus` on the input and
   Escape-to-close so the control is keyboard-operable. Smoke test still 17/17.
 - Docs (`docs/deployment.md`) note that checkpoints are shared in shared mode.
+
+## 2026-12-09 — Milestone 32: zero-account audit follow-up
+
+Audited the backend, the React console and the HLD/LLD for limitations that can
+be removed without creating an account or buying a service. Fixed the concrete
+gaps rather than restating the known shared-key/serverless limits.
+
+- **WAL-safe local backup.** `Database.initialize()` now copies the database
+  through SQLite's online backup API instead of `shutil.copy2` of the main file.
+  In WAL mode the old copy could omit committed pages still in `-wal` (or catch a
+  torn snapshot). Regression test opens a writer, commits into the WAL, then
+  proves the new `.bak` contains the row.
+- **Race-safe job enqueue.** `Database.enqueue_job` catches the unique-index
+  `IntegrityError` from a concurrent process and returns the winning job, the
+  same way task creation already did.
+- **Queue handler timeout was declared but unused.** `QUEUE_HANDLER_TIMEOUT_SECONDS`
+  is now enforced: a hung handler is failed (retry or dead-letter) instead of
+  holding a heartbeat-renewed lease forever. Test uses a 1s timeout and a 3s
+  handler.
+- **Response hardening.** Every API response now carries `X-Content-Type-Options`,
+  `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`
+  (`camera=(), microphone=(), geolocation=()`) and `Cache-Control: no-store`,
+  on errors and early guard returns too. The nginx console image repeats the
+  static-bundle headers.
+- **Identity scoping now covers writes and lists.** Beyond single-task reads,
+  `POST /tasks` rejects an `X-User-Id` that disagrees with the payload (403),
+  `POST /tasks/{id}/messages` refuses another customer's request (403),
+  `/approvals` and `/approvals/pending` filter by the supplied identity, and the
+  `/memory/{user_id}` routes refuse a different customer's memory. Supplying no
+  header still leaves the permissive demo console unchanged, and identity
+  headers are ignored when real API keys are configured because a shared key is
+  not a per-user identity.
+- **Stricter reviewer identity.** `decided_by` is stripped and blank names are
+  rejected at the schema boundary; segregation-of-duties compares normalised
+  identities (`Cust 001` ≡ `cust_001`).
+- **Erasure covers shared mirrors.** `SharedStore.purge_user` now deletes the
+  user's `shared_approvals` and `shared_idempotency` rows as well as the task
+  snapshots, so a retry on a sibling instance cannot revive purged data.
+- **Accurate storage label.** The console used to say "this device only · resets
+  on restart" for every SQLite deployment, but local SQLite persists. It now
+  says "kept between visits" locally and "cleared when idle" only on a
+  serverless host.
+- **Plain language on every screen.** Removed the remaining engineer-facing
+  copy: the Guide no longer names Postgres or `SHARED_DATABASE_URL`, the sidebar
+  says "server" instead of "instance", the key dialog says "access key" and no
+  longer mentions `sessionStorage` or build-time keys, error messages no longer
+  prefix raw HTTP status codes or JSON, "clarification" is "more detail", and
+  internal action/route/fallback names are mapped to billing, help-article and
+  "handled safely" wording. "Session" is now "conversation" throughout the
+  console, raw `Request ID` / `customer ID` labels became "request number" /
+  "customer reference", approval identifiers are labelled "Approval number",
+  and the Activity tab no longer repeats its own subtitle. The smoke test now
+  fails if a banned jargon word (including "session" and "ID") appears on any of
+  the four tabs, not just the Guide.
+- Verified: `105 passed, 20 skipped` (125 collected; the 20 skips are the shared
+  Postgres tests plus two optional-extra tests), `ruff check backend` clean,
+  `npm run build` clean, browser smoke 21/21, accessibility audit (light + dark,
+  keyboard paths) passes, and fresh desktop/dark/390px screenshots reviewed.
+
+## 2026-12-10 — Milestone 33: closing the remaining zero-account gaps
+
+Continued the audit past the UI wording. Each item below was a concrete gap in
+code or a misleading knob, and each accepted fix has a regression test.
+
+- **Approval writes are now identity-scoped.** `POST /approvals/{id}/decision`
+  and `POST /approvals/replay-decision` reject a supplied `X-User-Id` that owns
+  a different customer's approval with `404`, matching the existing list and
+  task-read scoping. Without the header the shared reviewer console is unchanged.
+- **Continuations are idempotent.** `POST /tasks/{id}/continue` now honours
+  `Idempotency-Key` through the previously dead `idempotency_keys` table, keyed
+  per customer. A retried continuation returns the same task instead of running
+  the turn twice, and two customers can safely reuse one key value. The keys are
+  removed when a task or user is erased, included in export/restore, rejected
+  above 200 characters, and pruned after 30 days on startup.
+- **Erasure removes conversation checkpoints.** `purge_user_data` and
+  `delete_task` collect the thread ids before deleting task rows, then delete the
+  LangGraph checkpoint threads, so deleted customer text is not left in the
+  separate checkpoint file. Orphan approvals/refunds with no task row are also
+  deleted by user id.
+- **The local rate limit is shared across worker processes.** A `rate_limits`
+  table uses one short `BEGIN IMMEDIATE` transaction, so `uvicorn --workers N`
+  no longer gets N times the configured budget. `/health`, `/docs` and
+  `/openapi.json` bypass the budget so an orchestrator cannot mistake a spent
+  budget for a dead service. The in-process bucket remains a fallback.
+- **Wired or removed misleading settings.** `MAX_AUDIT_ITEMS` now caps the
+  history event list, `METRICS_ENABLED=false` returns 404 for `/metrics`,
+  `APP_NAME` is used as the OpenAPI title, and the unused `API_BASE_URL` knob was
+  removed from settings and `.env`.
+- **OpenAPI was returning 500.** A request model declared inside `create_app`
+  became an unresolvable forward reference, so `/openapi.json` (and Swagger UI)
+  failed. It is now a module-level model; `GET /openapi.json` returns 200.
+- **No access key in the console bundle.** `VITE_API_KEY` was removed; the
+  console reads only the key pasted into the current tab. A static bundle cannot
+  keep a secret.
+- **Snapshot and wording cleanup.** Audit events are included in
+  `/admin/export` and `/admin/restore`. Three remaining internal phrases became
+  plain language: "troubleshooting help-article search", "used the details
+  already saved for this case", and "this request is still being processed".
+- Verified: `117 passed, 20 skipped` (137 collected), `ruff check backend`
+  clean, `compileall` clean, `npm run build` clean, `/openapi.json` 200, browser
+  smoke 21/21, accessibility audit (light + dark, keyboard paths) passes, and
+  ten fresh desktop/dark/390px screenshots reviewed.
+- **Redeployed and verified live.** `vercel deploy --prod` published the audit
+  fixes to <https://support-ops-assistant.vercel.app>. Live checks returned 200
+  for `/api/health` (Gemini healthy), `/api/openapi.json` (the previous 500 is
+  gone), and `/api/docs`; the browser smoke test passed 21/21 against the
+  production URL and the accessibility audit passed in light, dark and keyboard
+  paths.

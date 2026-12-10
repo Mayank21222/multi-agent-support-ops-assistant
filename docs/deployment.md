@@ -230,9 +230,10 @@ using code or configuration that bypasses the approval gate; stop and inspect
 
 ## 7. Optional API-key auth with roles
 
-Set `API_KEY` (admin) and/or `API_KEYS` on the API, and `VITE_API_KEY` at
-frontend build time. `API_KEYS` is comma-separated; each entry is either a bare
-key (admin) or `key:role` where role is `admin`, `reviewer`, or `operator`:
+Set `API_KEY` (admin) and/or `API_KEYS` on the API, then paste a key into the
+console's **Key** control at runtime. Nothing is baked into the static bundle.
+`API_KEYS` is comma-separated; each entry is either a bare key (admin) or
+`key:role` where role is `admin`, `reviewer`, or `operator`:
 
 ```dotenv
 API_KEY=replace-with-a-long-random-admin-key
@@ -248,8 +249,9 @@ preflight requests are exempt because they never carry the key.
 
 This is a shared-key scheme, not a user identity system: any holder of a
 reviewer key can decide any approval. Put the console behind real auth before
-using it with non-synthetic data. The in-process rate limiter applies per
-instance; add an edge limit when running multiple replicas.
+using it with non-synthetic data. The rate limiter is shared through SQLite
+across local worker processes and through the shared ledger across instances;
+serverless instances with separate files still need an edge limit.
 
 Leave all keys empty for the public demo. The console then shows a banner
 saying identity headers scope data but do not authenticate anyone.

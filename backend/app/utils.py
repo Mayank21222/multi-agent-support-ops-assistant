@@ -26,6 +26,15 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def identity_token(value: str) -> str:
+    """Normalise a reviewer/customer name before comparing identities.
+
+    ``cust_001``, ``Cust-001`` and ``cust 001`` are the same person; the
+    segregation-of-duties check must not be bypassed by cosmetic spelling.
+    """
+    return re.sub(r"[^a-z0-9]", "", str(value).lower())
+
+
 def utcnow_iso() -> str:
     return utcnow().isoformat(timespec="milliseconds")
 

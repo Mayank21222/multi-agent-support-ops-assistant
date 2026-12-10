@@ -38,6 +38,17 @@ from .schemas import (
 
 logger = get_logger(__name__)
 
+
+class RestoreRequest(BaseModel):
+    """Body of the admin restore endpoint.
+
+    Defined at module scope so FastAPI can build the OpenAPI schema. A model
+    declared inside ``create_app`` becomes a local forward reference that
+    Pydantic cannot resolve when the schema is generated.
+    """
+
+    snapshot: dict[str, Any]
+
 # Largest evaluation a single serverless request may run (see the guard below).
 SERVERLESS_EVAL_LIMIT = 5
 
@@ -81,6 +92,7 @@ def create_app(
     runtime: Runtime | None = None,
 ) -> FastAPI:
     state_runtime = runtime
+    _settings = settings if settings is not None else get_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -91,7 +103,7 @@ def create_app(
             app.state.runtime.close()
 
     app = FastAPI(
-        title="Multi-Agent Support & Operations Assistant",
+        title=_settings.app_name,
         version="0.1.0",
         description=(
             "Supervisor + billing/technical workers with SQLite checkpointing, "
@@ -101,7 +113,6 @@ def create_app(
         lifespan=lifespan,
     )
 
-    _settings = settings if settings is not None else get_settings()
     # The browser console is served from a different origin (Vite dev server,
     # Vercel static hosting, or a split deployment), so CORS is part of the API
     # contract rather than an afterthought.
@@ -163,10 +174,29 @@ def create_app(
     async def _guard(request: Request, call_next):
         from fastapi.responses import JSONResponse
 
+        def harden(response):
+            # Cheap, framework-agnostic hardening for every API response. The
+            # console is served by a separate static host, so these belong on the
+            # JSON API too. ``frame-ancestors`` blocks clickjacking without
+            # touching the Swagger UI's own scripts/styles.
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
+            response.headers.setdefault("X-Frame-Options", "DENY")
+            response.headers.setdefault("Referrer-Policy", "no-referrer")
+            response.headers.setdefault(
+                "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+            )
+            # Task views contain customer text and approval reasons, so never
+            # let a browser or intermediary keep a copy on disk.
+            response.headers.setdefault("Cache-Control", "no-store")
+            response.headers.setdefault(
+                "Content-Security-Policy", "frame-ancestors 'none'"
+            )
+            return response
+
         public_paths = {"/health", "/docs", "/redoc", "/openapi.json"}
         # Browser preflight requests never carry credentials or a body.
         if request.method == "OPTIONS":
-            return await call_next(request)
+            return harden(await call_next(request))
 
         if auth_enabled and request.url.path not in public_paths:
             supplied = request.headers.get("x-api-key", "")
@@ -177,7 +207,12 @@ def create_app(
                     role = key_role
                     break
             if role is None:
-                return JSONResponse(status_code=401, content={"detail": "Invalid or missing API key"})
+                return harden(
+                    JSONResponse(
+                        status_code=401,
+                        content={"detail": "Invalid or missing API key"},
+                    )
+                )
             request.state.api_role = role
         else:
             # No keys configured: local demo mode. The role is recorded but not
@@ -188,31 +223,59 @@ def create_app(
         if length:
             try:
                 if int(length) > _settings.max_request_bytes:
-                    return JSONResponse(
-                        status_code=413,
-                        content={"detail": "Request body is too large."},
+                    return harden(
+                        JSONResponse(
+                            status_code=413,
+                            content={"detail": "Request body is too large."},
+                        )
                     )
             except ValueError:
-                return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length."})
+                return harden(
+                    JSONResponse(
+                        status_code=400, content={"detail": "Invalid Content-Length."}
+                    )
+                )
+
+        # Health checks and the docs must stay reachable even when a caller
+        # exhausts the rate budget; otherwise an orchestrator sees 429 and
+        # restarts a healthy service.
+        if request.url.path in public_paths:
+            return harden(await call_next(request))
 
         client = request.client.host if request.client else "anonymous"
         # With a shared ledger configured the budget is global. If Postgres is
         # unreachable, fall back to the local bucket rather than failing open.
-        shared = getattr(getattr(request.app.state, "runtime", None), "shared", None)
+        rt = getattr(request.app.state, "runtime", None)
+        shared = getattr(rt, "shared", None)
         verdict = (
             shared.hit_rate_limit(client, limit=int(_settings.rate_limit_per_minute))
             if shared is not None
             else None
         )
         if verdict is None:
-            verdict = _rate_limited(client)
+            # A local deployment can run several worker processes. Keep the
+            # budget in SQLite so it is shared by all of them; use the
+            # in-process bucket only if the database cannot answer.
+            database = getattr(rt, "db", None)
+            if database is not None:
+                try:
+                    verdict = database.hit_rate_limit(
+                        client, limit=int(_settings.rate_limit_per_minute)
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Rate-limit ledger unavailable: %s", exc)
+                    verdict = _rate_limited(client)
+            else:
+                verdict = _rate_limited(client)
         if verdict:
-            return JSONResponse(
-                status_code=429,
-                content={"detail": "Too many requests; retry shortly."},
-                headers={"Retry-After": "60"},
+            return harden(
+                JSONResponse(
+                    status_code=429,
+                    content={"detail": "Too many requests; retry shortly."},
+                    headers={"Retry-After": "60"},
+                )
             )
-        return await call_next(request)
+        return harden(await call_next(request))
 
     def current_role(request: Request) -> str:
         return getattr(request.state, "api_role", "admin")
@@ -229,12 +292,41 @@ def create_app(
 
         return _dependency
 
-    def identity_user(request: Request) -> str:
-        if _settings.allow_identity_headers:
+    def scoped_user(request: Request) -> str | None:
+        """The caller-supplied identity, or ``None`` when it was not provided.
+
+        ``list_tasks`` already scopes reads when ``X-User-Id`` is supplied. The
+        single-task routes use this helper so a caller who opts into that
+        contract cannot read a different customer's task by guessing an id.
+        """
+        if not auth_enabled and _settings.allow_identity_headers:
             supplied = (request.headers.get("x-user-id") or "").strip()
-            if re.fullmatch(r"[a-zA-Z0-9_.-]{3,64}", supplied):
-                return supplied
-        return _settings.default_user_id
+            return supplied if re.fullmatch(r"[a-zA-Z0-9_.-]{3,64}", supplied) else None
+
+    def assert_task_visible(request: Request, owner: str | None) -> None:
+        scoped = scoped_user(request)
+        if scoped is not None and owner is not None and scoped != owner:
+            # Do not reveal whether the id exists.
+            raise NotFoundError("Task not found")
+
+    def scoped_value(request: Request, requested: str | None) -> str | None:
+        """Pin a list or lookup to the opted-in identity, when one is supplied."""
+        scoped = scoped_user(request)
+        return scoped if scoped is not None else requested
+
+    def idempotency_value(header: str | None, body: str | None = None) -> str | None:
+        """Validate the client-chosen retry key before it reaches storage."""
+        key = (header or body or "").strip()
+        if len(key) > 200:
+            raise HTTPException(
+                status_code=400, detail="The retry key is too long (200 characters max)."
+            )
+        return key or None
+
+    def assert_memory_visible(request: Request, owner: str) -> None:
+        scoped = scoped_user(request)
+        if scoped is not None and scoped != owner:
+            raise NotFoundError("No saved details were found for that customer")
 
     def get_runtime(request: Request) -> Runtime:
         rt = getattr(request.app.state, "runtime", None)
@@ -278,15 +370,20 @@ def create_app(
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         rt: Runtime = Depends(get_runtime),
     ) -> TaskView:
+        scoped = scoped_user(request)
+        if scoped is not None and payload.user_id != scoped:
+            raise HTTPException(
+                status_code=403,
+                detail="You cannot create a request for another customer.",
+            )
         return rt.run_task(
             user_id=payload.user_id,
             message=payload.message,
             case_id=payload.case_id,
             thread_id=payload.thread_id,
-            idempotency_key=(
-                idempotency_key or payload.idempotency_key or ""
-            ).strip()
-            or None,
+            idempotency_key=idempotency_value(
+                idempotency_key, payload.idempotency_key
+            ),
         )
 
     @app.get("/tasks", response_model=list[TaskRecord])
@@ -299,48 +396,73 @@ def create_app(
         rt: Runtime = Depends(get_runtime),
     ) -> list[TaskRecord]:
         # An explicit X-User-Id scopes the list without hiding everything behind
-        # an account system; admins can still pass ?user_id explicitly.
-        if user_id is None and request.headers.get("x-user-id"):
-            user_id = identity_user(request)
+        # an account system; admins can still pass ?user_id explicitly. The
+        # header wins when both are present, and an invalid header is ignored
+        # instead of silently filtering to the default customer.
         return rt.list_tasks(
-            limit=limit, user_id=user_id, offset=offset, status=status
+            limit=limit,
+            user_id=scoped_value(request, user_id),
+            offset=offset,
+            status=status,
         )
 
     @app.get("/tasks/{task_id}", response_model=TaskView)
-    def get_task(task_id: str, rt: Runtime = Depends(get_runtime)) -> TaskView:
-        return rt.get_task(task_id)
+    def get_task(
+        task_id: str, request: Request, rt: Runtime = Depends(get_runtime)
+    ) -> TaskView:
+        view = rt.get_task(task_id)
+        assert_task_visible(request, view.user_id)
+        return view
 
     @app.get("/tasks/{task_id}/history")
-    def get_task_history(task_id: str, rt: Runtime = Depends(get_runtime)) -> dict[str, Any]:
-        return rt.get_history(task_id)
+    def get_task_history(
+        task_id: str, request: Request, rt: Runtime = Depends(get_runtime)
+    ) -> dict[str, Any]:
+        history = rt.get_history(task_id)
+        task = history.get("task") or {}
+        assert_task_visible(request, task.get("user_id"))
+        return history
 
     @app.post("/tasks/{task_id}/continue", response_model=TaskView)
     def continue_task(
-        task_id: str, payload: ContinueTaskRequest, rt: Runtime = Depends(get_runtime)
+        task_id: str,
+        payload: ContinueTaskRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        rt: Runtime = Depends(get_runtime),
     ) -> TaskView:
         task = rt.get_task(task_id)
+        assert_task_visible(request, task.user_id)
         if payload.user_id != task.user_id:
-            raise HTTPException(status_code=403, detail="Task belongs to a different user")
+            raise HTTPException(
+                status_code=403, detail="This request belongs to a different customer."
+            )
         return rt.run_task(
             user_id=payload.user_id,
             message=payload.message,
             thread_id=task.thread_id,
+            idempotency_key=idempotency_value(idempotency_key),
         )
 
     # -------------------------------------------------------------- approvals
     @app.get("/approvals/pending", response_model=list[ApprovalRecord])
     def pending_approvals(
+        request: Request,
         user_id: str | None = Query(default=None, max_length=64),
         limit: int = Query(default=100, ge=1, le=200),
         offset: int = Query(default=0, ge=0),
         rt: Runtime = Depends(get_runtime),
     ) -> list[ApprovalRecord]:
         return rt.list_approvals(
-            ApprovalStatus.PENDING, user_id=user_id, limit=limit, offset=offset
+            ApprovalStatus.PENDING,
+            user_id=scoped_value(request, user_id),
+            limit=limit,
+            offset=offset,
         )
 
     @app.get("/approvals", response_model=list[ApprovalRecord])
     def list_approvals(
+        request: Request,
         status: Literal["pending", "approved", "rejected"] | None = Query(default=None),
         user_id: str | None = Query(default=None, max_length=64),
         limit: int = Query(default=100, ge=1, le=200),
@@ -349,7 +471,7 @@ def create_app(
     ) -> list[ApprovalRecord]:
         return rt.list_approvals(
             ApprovalStatus(status) if status else None,
-            user_id=user_id,
+            user_id=scoped_value(request, user_id),
             limit=limit,
             offset=offset,
         )
@@ -362,6 +484,7 @@ def create_app(
     def decide_approval(
         approval_id: str,
         payload: ApprovalDecisionRequest,
+        request: Request,
         rt: Runtime = Depends(get_runtime),
     ) -> TaskView:
         return rt.decide_approval(
@@ -369,6 +492,7 @@ def create_app(
             approve=payload.decision == "approve",
             decided_by=payload.decided_by,
             note=payload.note,
+            scoped_user_id=scoped_user(request),
         )
 
     @app.post(
@@ -378,6 +502,7 @@ def create_app(
     )
     def replay_approval(
         payload: ApprovalReplayRequest,
+        request: Request,
         rt: Runtime = Depends(get_runtime),
     ) -> TaskView:
         # Serverless recovery path: the signed token lets a fresh instance
@@ -387,16 +512,19 @@ def create_app(
             approve=payload.decision == "approve",
             decided_by=payload.decided_by,
             note=payload.note,
+            scoped_user_id=scoped_user(request),
         )
 
     # ----------------------------------------------------------------- memory
     @app.get("/memory/{user_id}", response_model=list[MemoryFact])
     def get_memory(
         user_id: str,
+        request: Request,
         case_id: str | None = Query(default=None),
         all_scopes: bool = Query(default=True),
         rt: Runtime = Depends(get_runtime),
     ) -> list[MemoryFact]:
+        assert_memory_visible(request, user_id)
         return rt.recall(user_id, case_id=case_id, all_scopes=all_scopes)
 
     @app.post(
@@ -405,8 +533,12 @@ def create_app(
         dependencies=[Depends(require_roles("admin", "operator"))],
     )
     def write_memory(
-        user_id: str, payload: MemoryWriteRequest, rt: Runtime = Depends(get_runtime)
+        user_id: str,
+        payload: MemoryWriteRequest,
+        request: Request,
+        rt: Runtime = Depends(get_runtime),
     ) -> MemoryFact:
+        assert_memory_visible(request, user_id)
         return rt.remember(
             user_id,
             payload.key,
@@ -421,9 +553,11 @@ def create_app(
     )
     def delete_memory(
         user_id: str,
+        request: Request,
         case_id: str | None = Query(default=None),
         rt: Runtime = Depends(get_runtime),
     ) -> dict[str, Any]:
+        assert_memory_visible(request, user_id)
         deleted = rt.clear_memory(user_id, case_id)
         return {"user_id": user_id, "case_id": case_id, "deleted": deleted}
 
@@ -496,6 +630,8 @@ def create_app(
     # --------------------------------------------------------------- ops
     @app.get("/metrics", dependencies=[Depends(require_roles("admin"))])
     def metrics(rt: Runtime = Depends(get_runtime)) -> dict[str, Any]:
+        if not _settings.metrics_enabled:
+            raise HTTPException(status_code=404, detail="Metrics are disabled.")
         return rt.metrics()
 
     @app.post("/admin/reconcile", dependencies=[Depends(require_roles("admin"))])
@@ -517,15 +653,12 @@ def create_app(
         """Download a JSON snapshot of all business tables (backup/restore)."""
         return rt.export_snapshot()
 
-    class _RestoreRequest(BaseModel):
-        snapshot: dict[str, Any]
-
     @app.post(
         "/admin/restore",
         dependencies=[Depends(require_roles("admin"))],
     )
     def restore_snapshot(
-        payload: _RestoreRequest, rt: Runtime = Depends(get_runtime)
+        payload: RestoreRequest, rt: Runtime = Depends(get_runtime)
     ) -> dict[str, Any]:
         return {"restored": rt.import_snapshot(payload.snapshot)}
 

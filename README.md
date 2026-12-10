@@ -4,7 +4,7 @@
 [![Live demo](https://img.shields.io/badge/demo-live-16a34a)](https://support-ops-assistant.vercel.app)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab)](https://www.python.org/downloads/)
 [![Node 22](https://img.shields.io/badge/node-22-339933)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/tests-112%20passed%20%C2%B7%202%20skipped-16a34a)](#tests)
+[![Tests](https://img.shields.io/badge/tests-117%20passed%20%C2%B7%2020%20skipped-16a34a)](#tests)
 
 A production-style project that shows the parts of an agent system that are easy to
 skip: **human approval for risky actions, durable state, memory scoping,
@@ -135,7 +135,7 @@ cannot bypass this by putting "approved" in the prompt.
 | Max workflow steps | Configurable (`MAX_WORKFLOW_STEPS`, default 8). On exhaustion the task ends `max_steps_exceeded` without claiming success. |
 | Max clarifications | Configurable (`MAX_CLARIFICATIONS`, default 2). A further ambiguity fails safely. |
 | Input validation | Pydantic: user id pattern, non-blank message, `MAX_REQUEST_CHARS` (4,000) and `MAX_REQUEST_BYTES` (1 MB) caps. |
-| Request limits | Token bucket (`RATE_LIMIT_PER_MINUTE`, default 180). With `SHARED_DATABASE_URL` the counter is global across instances; otherwise it is per process, so a multi-replica deployment should still limit at the edge. |
+| Request limits | Fixed-window limit (`RATE_LIMIT_PER_MINUTE`, default 180). With `SHARED_DATABASE_URL` the counter is global across instances; otherwise SQLite shares it across local worker processes. Serverless instances with separate files still need an edge limit. |
 | Idempotent task creation | `Idempotency-Key` header (or body `idempotency_key`, or `thread_id`); a duplicate returns the original task, including under concurrent submissions. |
 | Structured outputs | `RoutingDecision`, `RefundIntent`, `IssueIntent`, `WorkerResult`; invalid JSON triggers one bounded retry, then a deterministic fallback or a safe failure. |
 | Refund policy | Enforced only in trusted Python, never from model output. Invoice must be paid/partially refunded and inside the `REFUND_WINDOW_DAYS` window (default 365). |
@@ -196,12 +196,12 @@ the graph small makes routing accuracy, state, and failure modes testable.
   **New request**, **Approvals** and **Activity**. New request keeps the whole
   conversation — every customer message and assistant reply — in one scrollable
   box, with a per-reply **Details** toggle for the workflow strip and a
-  plain-language **What happened** history. Activity is one timeline of every
-  request and approval decision with totals at the top; any row opens that
-  request. One global Refresh syncs every tab and never clears the conversation.
-  A browser reload starts a new session, and **New session** clears the
-  conversation and context on screen without deleting server records. It is a
-  static SPA and a thin HTTP client; no workflow logic is duplicated in the
+  plain-language **What happened** history. Activity is one timeline of the
+  requests and approval decisions in this conversation, with totals at the top;
+  any row opens that request. One global Refresh syncs every tab and never clears the conversation.
+  A browser reload starts a new conversation, and **New conversation** clears
+  the conversation and activity on screen without deleting server records. It is
+  a static SPA and a thin HTTP client; no workflow logic is duplicated in the
   browser. See [`frontend/`](frontend) and
   [`docs/deployment.md`](docs/deployment.md).
 - The evaluation runner stays in the backend (`python -m app.evaluation.runner`);
@@ -211,7 +211,7 @@ the graph small makes routing accuracy, state, and failure modes testable.
 - Optional ChromaDB memory adapter (disabled by default).
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 112 pytest tests (94 passed, 20 skipped without a shared database) covering
+- 137 pytest tests (117 passed, 20 skipped without a shared database) covering
   approval safety and expiry, approval/refund concurrency, cross-instance task
   reads, memory isolation and pruning, queue leases and semantics, routing,
   guardrails, tools, API contracts, shared rate limiting, API-key roles, Gemini
@@ -265,7 +265,8 @@ single origin. The console is a thin HTTP client; no business logic is
 duplicated there.
 
 Set `VITE_API_BASE` at build time to point a production build at a different
-API host, and `VITE_API_KEY` if the API requires `X-API-Key`.
+API host. Access keys are never baked into the bundle: the console asks for a
+key at runtime and keeps it in the current tab.
 
 ### Deploy on Vercel
 
@@ -324,9 +325,9 @@ not just the last completed one.
 .venv/bin/python -m pytest
 ```
 
-Expected: `94 passed, 20 skipped` without a shared database. Set
-`TEST_SHARED_DATABASE_URL` to a Postgres URL to add 18 real integration tests
-(runtime and HTTP; `112 passed, 2 skipped`). The suite uses temporary databases
+Expected: `117 passed, 20 skipped` without a shared database. Set
+`TEST_SHARED_DATABASE_URL` to a Postgres URL to run the 18 shared integration
+tests that otherwise skip (runtime and HTTP). The suite uses temporary databases
 and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
 or network access is required. `.github/workflows/ci.yml` runs the backend
@@ -435,14 +436,14 @@ All settings are environment variables (see `backend/.env.example`).
 | `API_KEYS` | empty | `key` (admin) or `key:reviewer` / `key:operator`, comma-separated. |
 | `APPROVAL_TOKEN_SECRET` | empty | Signs the short-lived recovery token that lets a fresh serverless instance rebuild a paused approval. Falls back to the API key, then a persisted random value. |
 | `ALLOW_IDENTITY_HEADERS` | `true` | Honour `X-User-Id` for scoping in demo mode. |
-| `RATE_LIMIT_PER_MINUTE` | `180` | Per-client in-process limit (`0` disables). |
+| `RATE_LIMIT_PER_MINUTE` | `180` | Per-client limit (`0` disables); shared across local worker processes through SQLite, or through the shared ledger when configured. |
 | `MAX_REQUEST_BYTES` | `1000000` | Reject oversized request bodies. |
 | `RECONCILE_ON_STARTUP` | `true` | Expire stale approvals and recover orphaned jobs. |
 | `REPORTS_PATH` | `reports` | Evaluation output directory. |
 | `CORS_ALLOW_ORIGINS` | local Vite origins | Comma-separated browser origins allowed to call the API; `*` for a public demo. |
 
-Console build-time variables (Vite): `VITE_API_BASE` (default `/api`) and
-`VITE_API_KEY` (sent as `X-API-Key` when set).
+Console build-time variable (Vite): `VITE_API_BASE` (default `/api`). There is
+no build-time access key; reviewers paste one into the console at runtime.
 
 The provider actually used is stored on each task and printed in every
 evaluation report. An `auto` run that falls back reports
@@ -480,7 +481,8 @@ run.
 
 When `API_KEY` / `API_KEYS` is set, every route except `/health` and the docs
 requires `X-API-Key`. Without a key the app runs in demo mode and
-`X-User-Id` only scopes reads; it is not authentication. See
+`X-User-Id` scopes customer data (task reads and writes, approval lists and
+saved memory); it is not authentication. See
 [`docs/deployment.md`](docs/deployment.md#7-optional-api-key-auth-with-roles).
 
 ### Example: high-value refund pauses
@@ -693,7 +695,7 @@ backend/
   data/
     synthetic/support_data.json
     evaluation/support_tasks.jsonl
-  tests/                96 pytest tests (94 passed, 2 skipped)
+  tests/                137 pytest tests (117 passed, 20 skipped without Postgres)
   index.py              Vercel Python entry point (FastAPI as a service)
   Dockerfile            backend image
   requirements.txt      Python runtime dependencies (Vercel and Docker)
@@ -734,7 +736,13 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
   recovers paused approvals through signed recovery tokens instead of a shared
   database. A JSON snapshot can be exported (`/admin/export`) and restored
   (`/admin/restore`) to carry data across cold starts, and every database opens
-  with an integrity check plus a one-generation `.bak` backup.
+  with an integrity check plus a one-generation `.bak` backup taken through
+  SQLite's online backup API (so committed pages still in the WAL are included).
+  Local SQLite persists across restarts (`backend/var/support_ops.db`). The
+  synthetic invoices have finite balances, so repeating the ₹40 refund example
+  many times eventually exhausts `INV-1002` and the request fails safely. Stop
+  the API and remove the SQLite files for a clean slate, or use
+  `python -m app.demo`, which runs against a temporary database.
 - The rule-based provider is a baseline. The local 7B model can misroute; the
   system then falls back or fails safely rather than pretending.
 - The technical worker retrieves fixed KB articles by keyword; it does not
@@ -743,21 +751,43 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
   `X-API-Key`) with `admin`, `reviewer` and `operator` route guards. It is still
   a shared-key model: keys are not per user and there is no login/session or key
   rotation UI. Segregation of duties is enforced: a requester cannot approve or
-  reject their own approval, and every decision is written to an audit log.
-- The React console has no authentication of its own. `VITE_API_KEY` can still
-  embed one key in the static bundle, but the console now also accepts a key
-  typed into the **Key** button for the current tab (stored in sessionStorage,
-  never in the bundle), so a public deployment can keep the build key-free and
-  let a reviewer paste a key at runtime. Serve the console behind your own auth
-  proxy before relying on it for real data.
-- Rate limiting is a token bucket. It is shared across instances only when
-  `SHARED_DATABASE_URL` is configured (one Postgres write per request); without
-  it each replica enforces its own budget, so add an edge/gateway limit for a
-  real deployment. If Postgres is unreachable the local bucket takes over
-  rather than failing open.
+  reject their own approval (names are compared after removing case, spaces and
+  punctuation), and every decision is written to an audit log. Because the
+  reviewer name is still caller-supplied, a determined shared-key holder can
+  type another name; per-user identity is the real fix.
+- The React console has no authentication of its own. It deliberately ships
+  without a build-time key: anything in a static bundle is public. A public
+  deployment can keep the bundle key-free and let a reviewer paste a key into
+  the **Key** button; it is stored in sessionStorage for the current tab only.
+  Serve the console behind your own auth proxy before relying on it for real
+  data.
+- Rate limiting uses a fixed window. When `SHARED_DATABASE_URL` is configured
+  the budget is shared through Postgres; otherwise a local SQLite table shares
+  it across worker processes (`uvicorn --workers N`). Serverless instances with
+  separate `/tmp` files still enforce their own budget, so add an edge/gateway
+  limit for a real deployment. If the shared store is unreachable, a local
+  bucket takes over rather than failing open.
 - The queue's automatic in-process worker is disabled in tests to keep timing
   deterministic; API/UI jobs are processed by `/jobs/run-due` or the worker
-  thread.
+  thread. A handler is bounded by `QUEUE_HANDLER_TIMEOUT_SECONDS`; on timeout
+  the job is failed (and retried or dead-lettered) instead of holding its lease
+  forever. Python cannot kill the abandoned thread, so a real handler must still
+  be idempotent. Duplicate `Idempotency-Key` inserts are race-safe: a concurrent
+  process that loses the unique-index race gets the winner's job, not a 500.
+- API responses carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(), microphone=(),
+  geolocation=()` and `Cache-Control: no-store`; the nginx console image sets the
+  static-bundle headers. These are cheap browser hardening, not a substitute for
+  an auth proxy.
+- Task reads, task creation and continuation, approval lists and decisions,
+  approval replay, and memory routes honour `X-User-Id` when a caller supplies
+  it, matching `GET /tasks`: a mismatched identity gets `404` on a read or
+  decision and `403` on a write instead of another customer's data. A malformed
+  header is ignored rather than silently narrowing the caller's view. Without
+  the header (the console's default) the demo stays permissive, so this is
+  scoping, not authentication. Continuation and new-request `Idempotency-Key`
+  values are namespaced per customer, so a retry never returns another
+  customer's request and two customers can reuse the same key.
 - The Vercel deployment is serverless: SQLite lives in `/tmp` per function
   instance, so a cold start clears tasks, approvals, memory and queue history.
   Two requests can also hit different instances, which means `Idempotency-Key`

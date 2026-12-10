@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -198,6 +199,12 @@ CREATE TABLE IF NOT EXISTS audit_events (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+    bucket TEXT PRIMARY KEY,
+    window_start REAL NOT NULL,
+    hits INTEGER NOT NULL
+);
 """
 
 
@@ -211,6 +218,10 @@ class RefundLimitError(Exception):
 
 
 class Database:
+    # A continuation key only needs to outlive a paused conversation. Pruning
+    # keeps the table bounded without losing a realistic retry window.
+    IDEMPOTENCY_RETENTION_DAYS = 30
+
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -256,21 +267,82 @@ class Database:
                 (key, value, utcnow_iso()),
             )
 
+    def hit_rate_limit(
+        self, bucket: str, *, limit: int, window_seconds: float = 60.0
+    ) -> bool:
+        """Count one request in a fixed window shared by every local process.
+
+        The in-process bucket in ``main.py`` protects a single server, but a
+        local deployment started with ``uvicorn --workers N`` would otherwise
+        get N times the configured budget. A short ``BEGIN IMMEDIATE``
+        transaction makes the check-and-increment atomic across processes.
+        Returns ``True`` when the caller is over budget.
+        """
+        if limit <= 0:
+            return False
+        now = time.time()
+        with self._write_lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT window_start, hits FROM rate_limits WHERE bucket=?",
+                (bucket,),
+            ).fetchone()
+            if row is None or now - float(row["window_start"]) >= window_seconds:
+                conn.execute(
+                    """
+                    INSERT INTO rate_limits (bucket, window_start, hits)
+                    VALUES (?, ?, 1)
+                    ON CONFLICT(bucket) DO UPDATE
+                        SET window_start=excluded.window_start, hits=1
+                    """,
+                    (bucket, now),
+                )
+                # Drop buckets that can no longer be in any active window so a
+                # long-running demo does not accumulate one row per client IP.
+                conn.execute(
+                    "DELETE FROM rate_limits WHERE window_start < ?",
+                    (now - max(window_seconds * 10, 600.0),),
+                )
+                return False
+            if int(row["hits"]) >= limit:
+                return True
+            conn.execute(
+                "UPDATE rate_limits SET hits=hits+1 WHERE bucket=?", (bucket,)
+            )
+        return False
+
     def initialize(self) -> None:
         # Keep a one-generation backup before touching the schema so a failed
         # migration does not destroy the only copy of a demo database.
         try:
             if self.path.exists() and self.path.stat().st_size > 0:
                 backup = self.path.with_suffix(self.path.suffix + ".bak")
-                import shutil
-
-                shutil.copy2(self.path, backup)
-        except OSError:
+                # Use SQLite's online backup API rather than copying the main
+                # file. In WAL mode committed pages can still live in ``-wal``,
+                # so a plain file copy can silently omit the newest data (or
+                # capture a torn snapshot). ``backup`` checkpoints through the
+                # engine and produces a single, consistent file.
+                source = sqlite3.connect(self.path)
+                target = sqlite3.connect(backup)
+                try:
+                    source.backup(target)
+                finally:
+                    target.close()
+                    source.close()
+        except (OSError, sqlite3.Error):
             pass
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
             self._migrate(conn)
+            conn.execute(
+                "DELETE FROM idempotency_keys WHERE created_at < ?",
+                (
+                    iso_after(
+                        utcnow_iso(), -self.IDEMPOTENCY_RETENTION_DAYS * 86400
+                    ),
+                ),
+            )
             # Fail loudly on corruption instead of serving partial data.
             integrity = conn.execute("PRAGMA integrity_check").fetchone()
             if integrity is None or str(integrity[0]).lower() != "ok":
@@ -408,6 +480,48 @@ class Database:
             ).fetchone()
         return _task_from_row(row) if row else None
 
+    @staticmethod
+    def _idempotency_storage_key(user_id: str, key: str) -> str:
+        # The table predates per-user idempotency. Namespacing the stored key
+        # keeps two customers from colliding on a client-chosen value without a
+        # destructive primary-key migration.
+        return f"{user_id}\x1f{key}"
+
+    def find_idempotency_task(self, user_id: str, key: str) -> str | None:
+        """Return the task a continuation key already produced, if any.
+
+        New tasks keep their key on the task row (the unique index makes that
+        race-safe). A conversation can be continued many times, so those keys
+        need their own table rather than one column per task.
+        """
+        stored = self._idempotency_storage_key(user_id, key)
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT task_id FROM idempotency_keys WHERE key=?", (stored,)
+            ).fetchone()
+        return str(row["task_id"]) if row else None
+
+    def record_idempotency(self, user_id: str, key: str, task_id: str) -> str:
+        """Remember that a continuation key belongs to ``task_id``."""
+        stored = self._idempotency_storage_key(user_id, key)
+        with self._write_lock, self._connect() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO idempotency_keys (key, task_id, user_id, created_at)"
+                " VALUES (?, ?, ?, ?)",
+                (stored, task_id, user_id, utcnow_iso()),
+            )
+            row = conn.execute(
+                "SELECT task_id FROM idempotency_keys WHERE key=?", (stored,)
+            ).fetchone()
+        return str(row["task_id"]) if row else task_id
+
+    def thread_ids_for_user(self, user_id: str) -> list[str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT thread_id FROM tasks WHERE user_id=?", (user_id,)
+            ).fetchall()
+        return [str(row["thread_id"]) for row in rows]
+
     def list_tasks(
         self,
         limit: int = 50,
@@ -450,6 +564,7 @@ class Database:
                 ("DELETE FROM case_notes WHERE task_id=?", (task_id,)),
                 ("DELETE FROM approvals WHERE task_id=?", (task_id,)),
                 ("DELETE FROM refunds WHERE task_id=?", (task_id,)),
+                ("DELETE FROM idempotency_keys WHERE task_id=?", (task_id,)),
                 ("DELETE FROM tasks WHERE task_id=?", (task_id,)),
             ):
                 deleted += conn.execute(statement, params).rowcount
@@ -506,6 +621,8 @@ class Database:
                 "case_notes": rows("case_notes"),
                 "jobs": rows("jobs"),
                 "job_attempts": rows("job_attempts"),
+                "idempotency_keys": rows("idempotency_keys"),
+                "audit_events": rows("audit_events"),
                 "app_meta": rows("app_meta"),
             }
 
@@ -527,6 +644,8 @@ class Database:
                     "case_notes",
                     "jobs",
                     "job_attempts",
+                    "idempotency_keys",
+                    "audit_events",
                     "app_meta",
                 }:
                     counts[table] = 0
@@ -1113,24 +1232,39 @@ class Database:
                         "idempotency_key already belongs to a different job type"
                     )
                 return self._job_with_history(existing), False
-            conn.execute(
-                """
-                INSERT INTO jobs
-                    (job_id, idempotency_key, job_type, payload, status, attempts,
-                     max_attempts, next_run_at, created_at, updated_at)
-                VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)
-                """,
-                (
-                    job_id,
-                    idempotency_key,
-                    job_type,
-                    json.dumps(payload, default=str),
-                    max_attempts,
-                    now,
-                    now,
-                    now,
-                ),
-            )
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO jobs
+                        (job_id, idempotency_key, job_type, payload, status, attempts,
+                         max_attempts, next_run_at, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)
+                    """,
+                    (
+                        job_id,
+                        idempotency_key,
+                        job_type,
+                        json.dumps(payload, default=str),
+                        max_attempts,
+                        now,
+                        now,
+                        now,
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                # A different process inserted the same key between our SELECT
+                # and INSERT. The unique index is the source of truth: return
+                # the winner's job instead of leaking an IntegrityError as 500.
+                existing = conn.execute(
+                    "SELECT * FROM jobs WHERE idempotency_key=?", (idempotency_key,)
+                ).fetchone()
+                if existing is None:
+                    raise
+                if existing["job_type"] != job_type:
+                    raise ValueError(
+                        "idempotency_key already belongs to a different job type"
+                    )
+                return self._job_with_history(existing), False
             row = conn.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
         assert row is not None
         return self._job_with_history(row), True
@@ -1362,11 +1496,22 @@ class Database:
                 ):
                     counts[name] = conn.execute(statement, task_ids).rowcount
             counts["tasks"] = conn.execute("DELETE FROM tasks WHERE user_id=?", (user_id,)).rowcount
+            # Also remove rows whose task was already gone, so erasure does not
+            # depend on the task row still being present.
+            counts["approvals"] = counts.get("approvals", 0) + conn.execute(
+                "DELETE FROM approvals WHERE user_id=?", (user_id,)
+            ).rowcount
+            counts["refunds"] = counts.get("refunds", 0) + conn.execute(
+                "DELETE FROM refunds WHERE user_id=?", (user_id,)
+            ).rowcount
             counts["memory"] = conn.execute(
                 "DELETE FROM memory_facts WHERE user_id=?", (user_id,)
             ).rowcount
             counts["memory_history"] = conn.execute(
                 "DELETE FROM memory_fact_history WHERE user_id=?", (user_id,)
+            ).rowcount
+            counts["idempotency_keys"] = conn.execute(
+                "DELETE FROM idempotency_keys WHERE user_id=?", (user_id,)
             ).rowcount
             counts["case_notes"] = counts.get("case_notes", 0) + conn.execute(
                 "DELETE FROM case_notes WHERE user_id=?", (user_id,)

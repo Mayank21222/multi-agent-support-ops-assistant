@@ -112,7 +112,6 @@ class Settings(BaseSettings):
     metrics_enabled: bool = True
 
     # --- UI / API ----------------------------------------------------------
-    api_base_url: str = "http://localhost:8000"
     # Optional shared keys. Use "key" for an admin key, or "key:role" where
     # role is admin/reviewer/operator. No key at all keeps the local demo open;
     # the identity headers then provide scoping, not authentication.

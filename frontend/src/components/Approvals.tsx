@@ -95,7 +95,7 @@ export default function Approvals({
       return next;
     });
     const prefix = replayed
-      ? "This request came from an earlier session and was rebuilt; "
+      ? "This request was restored from an earlier conversation; "
       : "";
     const message =
       task.status === "rejected"
@@ -140,7 +140,7 @@ export default function Approvals({
       }
       setError(
         err instanceof ApiError && err.status === 404
-          ? "This approval was opened in a different session and can no longer be updated. Please send the request again and decide it right away."
+          ? "This approval was opened in a different conversation and can no longer be updated. Please send the request again and decide it right away."
           : (err as Error).message,
       );
     } finally {
@@ -176,6 +176,7 @@ export default function Approvals({
                   <h3>{money(approval.amount_inr)}</h3>
                   <div className="approval-meta muted small">
                     <span className="approval-id">
+                      <span className="muted">Approval number</span>{" "}
                       <code>{approval.approval_id}</code>
                       <CopyButton value={approval.approval_id} label="Copy approval number" />
                     </span>
@@ -211,7 +212,7 @@ export default function Approvals({
                   <dd>{money(context.invoice?.amount_inr)}</dd>
                 </div>
                 <div>
-                  <dt>Needs approval above</dt>
+                  <dt>Approval needed over</dt>
                   <dd>{money(context.policy_limit_inr)}</dd>
                 </div>
               </dl>
@@ -221,7 +222,7 @@ export default function Approvals({
               )}
 
               <p className="muted small">
-                Customer {approval.user_id} · Case {approval.case_id}
+                Customer reference {approval.user_id} · Case {approval.case_id}
               </p>
 
               <div className="inline-form">

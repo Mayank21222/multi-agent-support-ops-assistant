@@ -47,6 +47,7 @@ from .schemas import (
 )
 from .tools import ToolError, Toolbox
 from .utils import (
+    identity_token,
     is_past,
     iso_after,
     mask_sensitive,
@@ -205,13 +206,53 @@ class Runtime:
             except Exception:  # noqa: BLE001
                 # Keep the demo running on the local store if Postgres is unhappy.
                 pass
-        conn = sqlite3.connect(
-            str(self.settings.checkpoint_file), check_same_thread=False
-        )
+        conn = self._open_checkpoint_sqlite()
         saver = SqliteSaver(conn)
         saver.setup()
         self.checkpointer_backend = "sqlite"
         return saver, conn.close
+
+    def _open_checkpoint_sqlite(self) -> sqlite3.Connection:
+        """Open the checkpoint store with the same care as the business DB.
+
+        A conversation that paused for approval lives nowhere else, so take a
+        one-generation online backup before opening it and fail loudly if the
+        file is corrupt instead of silently resuming from a partial state.
+        """
+        path = self.settings.checkpoint_file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if path.exists() and path.stat().st_size > 0:
+                backup = path.with_suffix(path.suffix + ".bak")
+                source = sqlite3.connect(path)
+                target = sqlite3.connect(backup)
+                try:
+                    source.backup(target)
+                finally:
+                    target.close()
+                    source.close()
+        except (OSError, sqlite3.Error):
+            pass
+        conn = sqlite3.connect(str(path), check_same_thread=False)
+        conn.execute("PRAGMA busy_timeout=30000")
+        conn.execute("PRAGMA journal_mode=WAL")
+        integrity = conn.execute("PRAGMA integrity_check").fetchone()
+        if integrity is None or str(integrity[0]).lower() != "ok":
+            conn.close()
+            raise RuntimeError(
+                f"Checkpoint database integrity check failed: {integrity}"
+            )
+        return conn
+
+    def _delete_checkpoint_thread(self, thread_id: str) -> None:
+        """Remove a conversation from the checkpoint store when its data is erased."""
+        delete = getattr(self.checkpointer, "delete_thread", None)
+        if not callable(delete):
+            return
+        try:
+            delete(thread_id)
+        except Exception as exc:  # noqa: BLE001 - best effort during erasure
+            logger.warning("Could not delete checkpoint thread %s: %s", thread_id, exc)
 
     def _start_worker(self) -> None:
         assert self.job_worker is not None
@@ -313,8 +354,7 @@ class Runtime:
                     logger.warning("Ignoring a malformed shared idempotency result")
             if claim is not None and claim["state"] == "busy":
                 raise ConflictError(
-                    "A request with this Idempotency-Key is still being processed."
-                    " Please retry in a moment."
+                    "This request is still being processed. Please wait a moment."
                 )
 
         def finish(view: TaskView) -> TaskView:
@@ -402,11 +442,17 @@ class Runtime:
             )
 
     def _continue_task(self, request: TaskCreateRequest) -> TaskView:
+        if request.idempotency_key:
+            prior = self.db.find_idempotency_task(
+                request.user_id, request.idempotency_key
+            )
+            if prior is not None:
+                return self.get_task_view(prior)
         task = self.db.find_task_by_thread(request.thread_id or "")
         if task is None:
-            raise NotFoundError(f"No task found for thread {request.thread_id!r}")
+            raise NotFoundError("No request was found for that conversation.")
         if request.user_id != task.user_id:
-            raise ConflictError("Thread belongs to a different user.")
+            raise ConflictError("Those messages belong to a different customer.")
         config = {
             "configurable": {"thread_id": task.thread_id},
             "recursion_limit": self._recursion_limit(),
@@ -416,12 +462,43 @@ class Runtime:
             # both pass a stale WAITING_FOR_CLARIFICATION check.
             task = self.db.find_task_by_thread(task.thread_id)
             if task is None:
-                raise NotFoundError(f"No task found for thread {request.thread_id!r}")
+                raise NotFoundError("No request was found for that conversation.")
             if task.status is not TaskStatus.WAITING_FOR_CLARIFICATION:
+                # A concurrent retry may have completed while this call waited
+                # for the lock. Return its result instead of a spurious 409.
+                if request.idempotency_key:
+                    prior = self.db.find_idempotency_task(
+                        request.user_id, request.idempotency_key
+                    )
+                    if prior is not None:
+                        return self.get_task_view(prior)
                 raise ConflictError(
-                    f"Thread {task.thread_id} is {task.status.value}; only a thread waiting "
-                    "for clarification can be continued."
+                    "Only a conversation that is waiting for more detail can be continued."
                 )
+            claim: dict[str, Any] | None = None
+            if request.idempotency_key and self.shared is not None:
+                # Cross-instance claim: a retry that lands on another serverless
+                # instance must not run the same continuation twice.
+                claim = self.shared.claim_idempotency(
+                    user_id=request.user_id,
+                    key=request.idempotency_key,
+                    task_id=task.task_id,
+                    stale_seconds=self.settings.shared_claim_stale_seconds,
+                )
+                if claim is not None and claim["state"] == "complete":
+                    try:
+                        view = TaskView.model_validate(claim["payload"])
+                    except Exception:  # noqa: BLE001 - fall back to a fresh turn
+                        logger.warning("Ignoring a malformed shared continuation result")
+                    else:
+                        self.db.record_idempotency(
+                            request.user_id, request.idempotency_key, task.task_id
+                        )
+                        return view
+                if claim is not None and claim["state"] == "busy":
+                    raise ConflictError(
+                        "This reply is still being processed. Please wait a moment."
+                    )
             self.db.add_event(
                 task.task_id,
                 task.trace_id,
@@ -431,9 +508,30 @@ class Runtime:
             try:
                 self.graph.invoke({"request": request.message}, config)
             except Exception as exc:  # noqa: BLE001
-                return self._record_graph_failure(task.task_id, task.thread_id, exc)
-            return self._persist_from_checkpoint(
+                view = self._record_graph_failure(task.task_id, task.thread_id, exc)
+                self._remember_continuation(request, view)
+                return view
+            view = self._persist_from_checkpoint(
                 task.task_id, task.thread_id, event="task_continued_finished"
+            )
+            self._remember_continuation(request, view)
+            return view
+
+    def _remember_continuation(
+        self, request: TaskCreateRequest, view: TaskView
+    ) -> None:
+        """Persist the continuation key locally and in the shared ledger."""
+        if not request.idempotency_key:
+            return
+        self.db.record_idempotency(
+            request.user_id, request.idempotency_key, view.task_id
+        )
+        if self.shared is not None:
+            self.shared.complete_idempotency(
+                user_id=request.user_id,
+                key=request.idempotency_key,
+                task_id=view.task_id,
+                payload=view.model_dump(mode="json"),
             )
 
     def _record_graph_failure(self, task_id: str, thread_id: str, exc: Exception) -> TaskView:
@@ -452,8 +550,8 @@ class Runtime:
             task_id=task_id,
             status=TaskStatus.FAILED.value,
             final_response=(
-                "The workflow failed before completing. No unconfirmed action was reported "
-                f"as complete. Error category: {type(exc).__name__}."
+                "The request could not be completed safely. No unconfirmed action was "
+                "reported as complete."
             ),
             step_count=(task.step_count if task else 0),
         )
@@ -629,7 +727,7 @@ class Runtime:
             approval = self._with_resume_token(approval)
         return {
             "task": self.get_task_view(task_id, state=state).model_dump(mode="json"),
-            "events": self.db.list_events(task_id),
+            "events": self.db.list_events(task_id, limit=self.settings.max_audit_items),
             "execution_log": state.get("execution_log", []),
             "route_history": state.get("route_history", []),
             "worker_results": state.get("worker_results", []),
@@ -779,10 +877,14 @@ class Runtime:
         approve: bool,
         decided_by: str = "reviewer",
         note: str = "",
+        scoped_user_id: str | None = None,
     ) -> TaskView:
         approval = self.db.get_approval(approval_id)
         if approval is None:
             raise NotFoundError(approval_id)
+        if scoped_user_id is not None and approval.user_id != scoped_user_id:
+            # Hide another customer's approval rather than confirming it exists.
+            raise NotFoundError("Approval not found")
         task = self.db.get_task(approval.task_id)
         if task is None:
             raise NotFoundError(approval.task_id)
@@ -796,8 +898,10 @@ class Runtime:
             approval = self.db.get_approval(approval_id)
             if approval is None:
                 raise NotFoundError(approval_id)
+            if scoped_user_id is not None and approval.user_id != scoped_user_id:
+                raise NotFoundError("Approval not found")
             if approval.status is not ApprovalStatus.PENDING:
-                raise ConflictError(f"Approval is already {approval.status.value}.")
+                raise ConflictError("This approval has already been decided.")
             if approval.expires_at and approval.expires_at <= utcnow_iso():
                 self.db.decide_approval(
                     approval_id,
@@ -810,13 +914,13 @@ class Runtime:
             # refund, even when a single shared reviewer key is in use. This
             # closes the most common single-reviewer abuse path without a full
             # identity system.
-            if str(decided_by).strip().lower() == str(approval.user_id).strip().lower():
+            if identity_token(decided_by) == identity_token(approval.user_id):
                 raise ConflictError(
                     "A requester cannot approve or reject their own approval."
                 )
             snapshot = self.graph.get_state(config)
             if "approval_gate" not in (snapshot.next or ()):
-                raise ConflictError("Workflow is not paused at the approval gate.")
+                raise ConflictError("This request is no longer waiting for a decision.")
             self.db.add_event(
                 task.task_id,
                 task.trace_id,
@@ -875,6 +979,7 @@ class Runtime:
         approve: bool,
         decided_by: str = "reviewer",
         note: str = "",
+        scoped_user_id: str | None = None,
     ) -> TaskView:
         """Apply a pending decision even if this instance lost the SQLite file.
 
@@ -887,7 +992,7 @@ class Runtime:
         """
         payload = verify_payload(token, self._approval_secret())
         if payload is None or payload.get("v") != 1:
-            raise ConflictError("The approval token is invalid or has been edited.")
+            raise ConflictError("This approval link is not valid. Please open the request again.")
         expires_at = str(payload.get("expires_at") or "")
         if expires_at and is_past(expires_at):
             raise ConflictError("Approval expired; nothing was sent.")
@@ -895,8 +1000,12 @@ class Runtime:
         user_id = str(payload.get("user_id") or "")
         case_id = str(payload.get("case_id") or "")
         request_text = str(payload.get("request") or "")
+        if scoped_user_id is not None and user_id != scoped_user_id:
+            # The token is unguessable, but an opted-in caller must still not
+            # replay a decision for a different customer.
+            raise NotFoundError("Approval not found")
         if not re.fullmatch(r"task_[a-f0-9]{16}", task_id) or not user_id or not request_text:
-            raise ConflictError("The approval token is missing required task data.")
+            raise ConflictError("This approval link is incomplete. Please open the request again.")
 
         terminal = {
             TaskStatus.COMPLETED,
@@ -909,7 +1018,7 @@ class Runtime:
             task = self.db.get_task(task_id)
             if task is not None:
                 if task.user_id != user_id or task.request != request_text:
-                    raise ConflictError("The rebuilt task does not match the approval.")
+                    raise ConflictError("This request no longer matches the original approval.")
                 approval = self.db.get_approval_for_task(task_id)
                 if approval is not None and approval.status is ApprovalStatus.PENDING:
                     try:
@@ -945,7 +1054,7 @@ class Runtime:
                         raise
                 if task.status in terminal:
                     return self.get_task_view(task_id)
-                raise ConflictError("Task exists but is not waiting for approval.")
+                raise ConflictError("This request is no longer waiting for approval.")
 
             proposal_data = payload.get("proposal")
             # Prefer the signed proposal: it lets us apply the decision
@@ -986,7 +1095,7 @@ class Runtime:
                 )
             if rebuilt.status in terminal:
                 return rebuilt
-            raise ConflictError("The rebuilt task is not waiting for approval.")
+            raise ConflictError("This request is no longer waiting for approval.")
 
     def _apply_replayed_decision(
         self,
@@ -1032,7 +1141,7 @@ class Runtime:
             )
         else:
             if task.user_id != user_id or task.request != request_text:
-                raise ConflictError("The rebuilt task does not match the approval.")
+                raise ConflictError("This request no longer matches the original approval.")
 
         # Restore carried case memory on this fresh instance (best-effort).
         for fact in memory_snapshot or []:
@@ -1057,7 +1166,7 @@ class Runtime:
 
         proposal = RefundProposal.model_validate(proposal_data)
         if approval_amount is not None and abs(float(approval_amount) - proposal.amount_inr) > 0.01:
-            raise ConflictError("The approval amount does not match the prepared refund.")
+            raise ConflictError("The approval amount no longer matches the refund.")
 
         approval_id = stable_id("apr", task_id, proposal.proposal_id)
         approval = self.db.get_approval(approval_id)
@@ -1295,7 +1404,12 @@ class Runtime:
         return self.memory.stats(user_id)
 
     def purge_user_data(self, user_id: str) -> dict[str, int]:
+        # Collect thread ids first: once the task rows are gone there is no way
+        # to find the checkpoint threads that still hold the full conversation.
+        thread_ids = self.db.thread_ids_for_user(user_id)
         result = self.db.purge_user_data(user_id)
+        for thread_id in thread_ids:
+            self._delete_checkpoint_thread(thread_id)
         if self.shared is not None:
             self.shared.purge_user(user_id)
         try:
@@ -1322,7 +1436,10 @@ class Runtime:
         return counts
 
     def delete_task(self, task_id: str) -> int:
+        task = self.db.get_task(task_id)
         removed = self.db.delete_task_data(task_id)
+        if task is not None:
+            self._delete_checkpoint_thread(task.thread_id)
         if self.shared is not None:
             self.shared.delete_task(task_id)
         return removed

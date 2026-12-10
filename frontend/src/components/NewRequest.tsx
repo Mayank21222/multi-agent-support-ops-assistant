@@ -4,7 +4,6 @@ import type { TaskView } from "../types";
 import { useToast } from "../hooks/useToast";
 import TaskCard from "./TaskCard";
 import { Card, ErrorBanner, Labeled, Spinner, StatusPill, statusLabel } from "./ui";
-import { IconPlus } from "../icons";
 
 const EXAMPLES: { label: string; text: string }[] = [
   { label: "Technical issue", text: "The mobile app crashes every time I open the sync screen." },
@@ -25,7 +24,6 @@ export default function NewRequest({
   focusTaskId,
   focusNonce,
   onTask,
-  onNewSession,
   onUserChange,
   onCaseChange,
 }: {
@@ -37,7 +35,6 @@ export default function NewRequest({
   /** Changes on every open so choosing the same task twice scrolls again. */
   focusNonce?: number;
   onTask: (task: TaskView) => void;
-  onNewSession: () => void;
   onUserChange: (value: string) => void;
   onCaseChange: (value: string) => void;
 }) {
@@ -112,19 +109,10 @@ export default function NewRequest({
               placeholder="CASE-1042"
             />
           </Labeled>
-          <button
-            type="button"
-            className="btn btn-quiet chat-session"
-            onClick={onNewSession}
-            title="Start a new session (asks before clearing the saved conversation)"
-          >
-            <IconPlus size={14} />
-            <span>New session</span>
-          </button>
           <span className="muted small chat-context-note">
             {userId.trim().length < 3
-              ? "Enter a customer ID with at least 3 characters before sending."
-              : "Kept on screen until you reload or start a new session."}
+              ? "Enter a customer reference with at least 3 characters before sending."
+              : "Kept on screen until you reload or start a new conversation."}
           </span>
         </div>
 
@@ -221,7 +209,7 @@ export default function NewRequest({
             </button>
             <span className="muted small">
               {userId.trim().length < 3
-                ? "Add a customer ID (3+ characters) to send."
+                ? "Add a customer reference (3+ characters) to send."
                 : !message.trim()
                   ? "Type a message or tap an example."
                   : "⌘/Ctrl + Enter sends"}
