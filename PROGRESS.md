@@ -912,3 +912,16 @@ code or a misleading knob, and each accepted fix has a regression test.
   gone), and `/api/docs`; the browser smoke test passed 21/21 against the
   production URL and the accessibility audit passed in light, dark and keyboard
   paths.
+
+## 2026-12-10 — Final verification pass (no new accounts)
+
+- Re-ran the full backend suite with a local Postgres (`postgres:16-alpine`):
+  `135 passed, 2 skipped` (the two skips are the optional ChromaDB and
+  Celery/Redis adapters, which are not installed in this environment).
+- `ruff check` and `compileall` clean; `npm run build` (tsc + Vite) passes.
+- Browser smoke test: 19/19 checks pass (four tabs, completed refund with
+  plain-language history, approval rejection, mobile overflow, no uncaught
+  errors). Accessibility audit: 8 WCAG scans + 4 keyboard checks pass in both
+  themes.
+- No external service account was created; shared mode is exercised only
+  against the local Postgres container.

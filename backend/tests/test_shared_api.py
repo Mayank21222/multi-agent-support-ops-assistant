@@ -148,11 +148,13 @@ def test_rate_limit_is_global_across_instances(tmp_path):
         TestClient(create_app(_settings(tmp_path, "a", rate_limit=2))) as first,
         TestClient(create_app(_settings(tmp_path, "b", rate_limit=2))) as second,
     ):
-        assert first.get("/health").status_code == 200
-        assert first.get("/health").status_code == 200
+        # Use a metered route: health checks deliberately bypass the budget so
+        # an orchestrator can still probe a service whose caller spent it.
+        assert first.get("/approvals/pending").status_code == 200
+        assert first.get("/approvals/pending").status_code == 200
         # A third request on the sibling must see the shared budget, not a
         # fresh per-process bucket.
-        response = second.get("/health")
+        response = second.get("/approvals/pending")
         assert response.status_code == 429
         assert response.headers["retry-after"] == "60"
 
