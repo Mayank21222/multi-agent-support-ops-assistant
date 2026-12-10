@@ -25,6 +25,13 @@ type ApprovalContext = {
   request?: string;
 };
 
+/** A decision that silently ages out is worse than a visible deadline. */
+function expiryLabel(expiresAt: string): string {
+  const at = new Date(expiresAt).getTime();
+  if (Number.isNaN(at)) return "";
+  return at <= Date.now() ? "expired" : `expires ${relativeTime(expiresAt)}`;
+}
+
 export default function Approvals({
   onDecided,
   onTask,
@@ -99,8 +106,8 @@ export default function Approvals({
       : "";
     const message =
       task.status === "rejected"
-        ? `${prefix}declined — no money was sent.`
-        : `${prefix}decision saved — the request is now ${statusLabel(task.status).toLowerCase()}.`;
+        ? `${prefix}Declined — no money was sent.`
+        : `${prefix}Decision saved — the request is now ${statusLabel(task.status).toLowerCase()}.`;
     setFlash(message);
     toast.push(message, "success");
     onTask?.(task);
@@ -189,6 +196,11 @@ export default function Approvals({
                         {relativeTime(approval.requested_at)}
                       </time>
                     </span>
+                    {approval.expires_at && (
+                      <span title={timestamp(approval.expires_at)}>
+                        {expiryLabel(approval.expires_at)}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <StatusPill status={approval.status} />

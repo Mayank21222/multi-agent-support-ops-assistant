@@ -1,4 +1,4 @@
-// Types for the data this console consumes, mirroring src/support_ops/schemas.py.
+// Types for the data this console consumes, mirroring backend/app/schemas.py.
 
 export type TaskStatus =
   | "running"

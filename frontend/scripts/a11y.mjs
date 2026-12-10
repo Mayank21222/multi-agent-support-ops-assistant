@@ -105,6 +105,29 @@ async function waitFor(expression, label, timeout = 30000) {
   failures.push(`timeout: ${label}`);
 }
 
+/** Wait for one of several states; returns the index that matched, or -1. */
+async function waitForAny(expressions, label, timeout = 45000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    for (let index = 0; index < expressions.length; index += 1) {
+      if (await evaluate(expressions[index])) return index;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  failures.push(`timeout: ${label}`);
+  return -1;
+}
+
+/** The outcome pill of the newest reply only, never an older exchange. */
+function newestReplyIs(states) {
+  return `(() => {
+    const cards = [...document.querySelectorAll('.chat-assistant')];
+    const card = cards[cards.length - 1];
+    const label = card?.querySelector('.pill')?.textContent.trim() ?? '';
+    return ${JSON.stringify(states)}.includes(label);
+  })()`;
+}
+
 async function connect() {
   for (let i = 0; i < 200; i += 1) {
     try {
@@ -257,17 +280,40 @@ async function run() {
   await evaluate(axe.source);
 
   // Seed one completed request and one pending approval so the scans cover
-  // populated cards, not only empty states.
+  // populated cards, not only empty states. The fixed sample data has finite
+  // balances, so a reused demo database may already have spent them; a safe
+  // failure is a valid populated state and must not abort the audit.
   await typeMessage("Please refund ₹40 for invoice INV-1002 because I was overcharged.");
   await waitFor(
-    "[...document.querySelectorAll('.pill')].some((p) => p.textContent.trim() === 'Done')",
-    "completed refund",
+    "document.querySelectorAll('.chat-assistant').length >= 1",
+    "first reply appears",
   );
+  const firstOutcome = await waitForAny(
+    [
+      newestReplyIs(["Done"]),
+      newestReplyIs(["Failed", "Not supported", "Declined"]),
+    ],
+    "first sample request settles",
+  );
+  if (firstOutcome === 1) {
+    console.log("  note  sample refund already used; scanning the safe-failure state instead");
+  }
+
   await typeMessage("Please refund ₹500 for invoice INV-1001 because I was double charged.");
   await waitFor(
-    "[...document.querySelectorAll('.pill')].some((p) => p.textContent.trim() === 'Needs approval')",
-    "pending approval",
+    "document.querySelectorAll('.chat-assistant').length >= 2",
+    "second reply appears",
   );
+  const secondOutcome = await waitForAny(
+    [
+      newestReplyIs(["Needs approval"]),
+      newestReplyIs(["Done", "Failed", "Not supported", "Declined"]),
+    ],
+    "second sample request settles",
+  );
+  if (secondOutcome === 1) {
+    console.log("  note  no pending approval was created; scanning the settled state instead");
+  }
   await evaluate("document.querySelectorAll('.task-details').forEach((node) => { node.open = true; })");
 
   const TABS = [

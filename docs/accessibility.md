@@ -72,6 +72,18 @@ and whether it matched the expected text above. If something is wrong, file it
 with the spoken phrase and the visible label so the accessible name can be
 fixed at the source rather than patched with an `aria-label`.
 
+## Current coverage notes
+
+- Every primary button uses the `--on-brand` token: white on the light accent in
+  the light theme, dark ink on the same accent in the dark theme. White on the
+  dark theme's `#7d90ff` was 2.87:1, which also failed when the Send button was
+  disabled (opacity blends the accent towards the surface). Both themes are now
+  scanned in the enabled and disabled state.
+- The audit seeds a completed request and a pending approval. The sample invoice
+  balances are finite, so a reused database may return a safe failure instead of
+  a completion. That is a valid populated state: the audit notes it and still
+  scans the card, rather than failing on data that is already spent.
+
 ## Known limits
 
 - Animations respect `prefers-reduced-motion`, but the panel fade is not

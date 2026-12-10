@@ -24,15 +24,15 @@ export default class ErrorBoundary extends Component<
         <main className="main">
           <div className="main-inner">
             <div className="card" role="alert">
-              <h1>Something in the console broke</h1>
+              <h1>Something on this page broke</h1>
               <p className="muted">
                 Nothing was sent to the service from this screen. Reloading starts a
-                fresh session; if the error repeats, copy the message below.
+                fresh conversation; if the error repeats, copy the message below.
               </p>
               <pre className="code-block">{this.state.error.message}</pre>
               <div className="inline-form">
                 <button className="btn btn-primary" onClick={() => window.location.reload()}>
-                  Reload console
+                  Reload page
                 </button>
               </div>
             </div>

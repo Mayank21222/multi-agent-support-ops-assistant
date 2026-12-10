@@ -925,3 +925,48 @@ code or a misleading knob, and each accepted fix has a regression test.
   themes.
 - No external service account was created; shared mode is exercised only
   against the local Postgres container.
+
+## 2026-12-10 — Milestone 34: accessibility regression, reviewer deadline, plain copy
+
+Another zero-account pass over the console and its verification scripts. Each
+fix below was found by running the browser suites, not by reading the code.
+
+- **Dark-theme primary buttons failed WCAG AA (2.87:1).** White on the dark
+  accent `#7d90ff` is below the 4.5:1 threshold, and the opacity used for a
+  disabled button made it worse. Added an `--on-brand` token: white in the light
+  theme, dark ink in the dark theme. The accessibility audit now scans the
+  settled state, where the composer is empty and Send is disabled, so the
+  previously hidden case is covered.
+- **The accessibility audit broke on a reused demo database.** Its two seed
+  requests assume the fixed invoices still have balance; once spent, both
+  requests fail safely and the audit timed out before scanning. It now waits for
+  the newest reply and accepts either a completion or a safe failure, logging a
+  note. Verified against a server forced into failure with
+  `REFUND_DAILY_LIMIT_INR=1`, and twice in a row against the normal server.
+- **Pending approvals did not show their deadline.** Approvals can expire after
+  `APPROVAL_TTL_HOURS`, but the reviewer only saw the request time. Both the
+  Approvals list and the in-conversation notice now show "expires in …", or
+  "expired" if the deadline passed while the card was open.
+- **The transcript could scroll the whole page.** Following new output used
+  `scrollIntoView`, which moves the document and can hide the composer.
+  It now scrolls the transcript container and follows new output only while the
+  reader is within 64px of the bottom, so a background poll no longer yanks them
+  away from an earlier reply. A new user message always scrolls.
+- **Copy polish for non-technical readers.** The error boundary said "console"
+  and "session", the sidebar subtitle said "Support console", and two approval
+  confirmations started mid-sentence. They now say "page", "conversation",
+  "Support assistant", and "Declined — no money was sent." / "Decision saved — …"
+  The stale `src/support_ops/schemas.py` reference in the TypeScript contract
+  now points at `backend/app/schemas.py`.
+- **HLD/LLD caught up with the console.** `docs/architecture.md` gains a
+  console section: component map, state ownership, conversation lifecycle,
+  scroll/announcement rules, and the accessibility + plain-language contract.
+  The API-surface paragraph now lists replay, export/restore and audit routes.
+- **Test documentation.** README documents the workflow browser suite and the
+  audit's tolerance for spent data; `docs/accessibility.md` records the contrast
+  token and the seeding behaviour. Removed a stale "evaluation" component from
+  the project layout and corrected the older 96-test count.
+- Verified: `pytest` 117 passed, 20 skipped; `ruff`; `npm run build`;
+  `npm run smoke` 21/21; `npm run workflows` 63/63 with fresh desktop, dark and
+  390px screenshots reviewed; `npm run a11y` (8 WCAG scans + 4 keyboard checks)
+  in both themes, twice on a reused database and once with a forced safe failure.

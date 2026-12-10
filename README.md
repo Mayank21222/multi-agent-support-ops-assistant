@@ -141,7 +141,7 @@ cannot bypass this by putting "approved" in the prompt.
 | Refund policy | Enforced only in trusted Python, never from model output. Invoice must be paid/partially refunded and inside the `REFUND_WINDOW_DAYS` window (default 365). |
 | Refund limits | Amount must be positive, belong to the user's invoice, not exceed the remaining refundable amount, and not exceed `REFUND_DAILY_LIMIT_INR` (default ₹5,000) per customer per 24h. |
 | Concurrent approvals | The refundable check and insert run in one `BEGIN IMMEDIATE` transaction, so two reviewers cannot over-refund the same invoice. |
-| Approval expiry | Pending approvals expire after `APPROVAL_TTL_HOURS` (default 72); an expired approval is rejected and cannot execute. |
+| Approval expiry | Pending approvals expire after `APPROVAL_TTL_HOURS` (default 72); an expired approval is rejected and cannot execute. The console shows the deadline on every pending approval. |
 | Memory isolation | User scope + case scope. Another case's facts are never returned. |
 | Secrets in logs | Request previews and reviewer ids are masked/truncated. |
 
@@ -355,12 +355,28 @@ SMOKE_BASE=https://support-ops-assistant.vercel.app node frontend/scripts/smoke.
 Set `CHROME_PATH` if Chrome is not in a standard location. The script exits
 non-zero on the first failed check and prints every assertion it ran.
 
+A second suite drives every workflow end-to-end from a fresh browser profile:
+technical routing, a small auto-approved refund, a large refund approved and
+rejected, clarification and continuation, an off-topic reply, an impossible
+refund, a new conversation, a reload, and the mobile layout. It writes a
+screenshot per state to `var/wf-screens/`.
+
+```bash
+# API on :8000 with a fresh database, Vite on :5173, then:
+npm run workflows --prefix frontend
+```
+
+The refund dataset is finite, so reset `backend/var/` first for a repeatable
+baseline. Screenshots are written relative to the repository root.
+
 ### Accessibility audit
 
 The audit injects axe-core into the built console and scans every tab in light
-and dark themes against WCAG 2.0/2.1/2.2 A and AA. It also checks keyboard
-tabs (Arrow keys), the details disclosure (Enter), the filter listbox
-(Enter/Escape), and accessible names.
+and dark themes against WCAG 2.0/2.1/2.2 A and AA, including disabled controls.
+It also checks keyboard tabs (Arrow keys), the details disclosure (Enter), the
+filter listbox (Enter/Escape), accessible names, heading order and unnamed
+controls. It tolerates spent sample balances so it can run repeatedly against a
+reused demo database.
 
 ```bash
 npm run a11y --prefix frontend
@@ -702,7 +718,7 @@ backend/
   .env.example          copy to .env here or at the repository root
 frontend/               React + TypeScript console (Vite)
   src/App.tsx           tab shell, global refresh, session scope
-  src/components/       guide, request, approvals, activity, evaluation
+  src/components/       guide, request, approvals, activity
   src/api.ts            fetch client for /api
   scripts/smoke.mjs     dependency-free Chrome/CDP smoke test
 vercel.json             two services: Vite console + FastAPI
@@ -835,7 +851,7 @@ CI model run with variance across seeds/temperatures.
 
 - Built a LangGraph supervisor with billing and technical workers, SQLite
   checkpointing, structured routing validation, and a real `interrupt()` /
-  resume approval flow; added 96 pytest tests covering approval bypass,
+  resume approval flow; added 137 pytest tests covering approval bypass,
   approval resume and expiry, refund concurrency, memory isolation and pruning,
   queue leases and retries, API contracts, and API-key roles.
 - Implemented a durable SQLite job queue with idempotency keys, exponential

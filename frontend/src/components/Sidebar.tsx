@@ -75,7 +75,7 @@ export default function Sidebar({ health, error, tab, onSelect, approvalCount }:
         </span>
         <div className="brand-text">
           <strong>Support Ops</strong>
-          <small>Support console</small>
+          <small>Support assistant</small>
         </div>
       </div>
 

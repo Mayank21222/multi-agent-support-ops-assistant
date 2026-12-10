@@ -43,7 +43,10 @@ export default function NewRequest({
   const [error, setError] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const threadRef = useRef<HTMLDivElement | null>(null);
-  const endRef = useRef<HTMLDivElement | null>(null);
+  // Follow new output only when the reader is already at the bottom, so a
+  // background refresh cannot pull them away from an earlier reply.
+  const stickToBottom = useRef(true);
+  const lastCount = useRef(0);
   // One case per browser session, so every message in this thread is grouped
   // together even when the Case field is left empty.
   const autoCase = useRef(`CASE-${Date.now().toString(36).slice(-5).toUpperCase()}`);
@@ -53,8 +56,15 @@ export default function NewRequest({
   const lastTask = thread[thread.length - 1];
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "nearest" });
-  }, [thread.length, lastTask?.task_id, lastTask?.status]);
+    const node = threadRef.current;
+    if (!node) return;
+    const grew = thread.length > lastCount.current;
+    lastCount.current = thread.length;
+    if (!grew && !stickToBottom.current) return;
+    // Scroll inside the conversation, not the page: scrollIntoView on a reply
+    // also moves the document and can hide the composer.
+    node.scrollTop = node.scrollHeight;
+  }, [thread.length, lastTask?.status]);
 
   // Opening a row in Activity brings that exchange into view instead of
   // silently appending it somewhere above the fold.
@@ -122,6 +132,12 @@ export default function NewRequest({
           role="log"
           aria-live="polite"
           aria-relevant="additions text"
+          onScroll={() => {
+            const node = threadRef.current;
+            if (!node) return;
+            stickToBottom.current =
+              node.scrollHeight - node.scrollTop - node.clientHeight < 64;
+          }}
         >
           {thread.length === 0 ? (
             <div className="chat-empty">
@@ -148,7 +164,7 @@ export default function NewRequest({
                     <span className="chat-who">Assistant</span>
                     <StatusPill status={item.status} />
                   </div>
-                  {item.final_response ? (
+                  {item.final_response && item.status !== "waiting_for_clarification" ? (
                     <p className="chat-answer">{item.final_response}</p>
                   ) : item.status === "running" ? (
                     <p className="muted small">Working on it…</p>
@@ -158,7 +174,6 @@ export default function NewRequest({
               </Fragment>
             ))
           )}
-          <div ref={endRef} />
         </div>
 
         <ErrorBanner message={error} />

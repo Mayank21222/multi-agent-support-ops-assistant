@@ -408,9 +408,89 @@ The graph is compiled once at startup; `finalize → memory_update → END` and
 
 `GET /health`, `POST/GET /tasks`, `GET /tasks/{id}`, `GET /tasks/{id}/history`,
 `POST /tasks/{id}/continue`, `GET /approvals/pending`, `GET /approvals`,
-`POST /approvals/{id}/decision`, `GET/POST/DELETE /memory/{user_id}`,
-`POST/GET /jobs`, `GET /jobs/{id}`, `POST /jobs/run-due`, `GET /metrics`,
-`POST /admin/reconcile`, `DELETE /admin/users/{user_id}/data`,
-`POST /evaluate`. List routes accept `limit`/`offset`; `POST /tasks` accepts
+`POST /approvals/{id}/decision`, `POST /approvals/replay-decision`,
+`GET/POST/DELETE /memory/{user_id}`, `POST/GET /jobs`, `GET /jobs/{id}`,
+`POST /jobs/run-due`, `GET /metrics`, `POST /admin/reconcile`,
+`GET /admin/export`, `POST /admin/restore`, `GET /admin/audit`,
+`DELETE /admin/users/{user_id}/data`, `POST /evaluate`. List routes accept
+`limit`/`offset`; `POST /tasks` and `POST /tasks/{id}/continue` accept
 `Idempotency-Key`. Responses mirror `schemas.py`, which is also the TypeScript
 contract in `frontend/src/types.ts`.
+
+## 13. Console design (HLD/LLD)
+
+The console is a static React SPA and a thin HTTP client. It never decides a
+route, a refund amount, or an approval; those live in the graph and tools.
+
+### High-level view
+
+```
+Browser
+  App shell ── health badge, global Refresh, New conversation, tab routing
+    ├─ Guide        static explanation + fixed dataset
+    ├─ New request  transcript + composer + per-reply Details
+    ├─ Approvals    pending decisions (merged with open conversation)
+    └─ Activity     requests and decisions in this conversation
+  api.ts ── fetch, timeouts, plain-language error mapping, optional access key
+──────────────────────────── HTTP /api ────────────────────────────
+FastAPI ── runtime ── graph ── tools ── SQLite/Postgres ledger
+```
+
+There are four sections, not one per backend table. Tasks, memory and jobs are
+still API features; the reviewer surface consolidates them into the request
+that produced them, so a non-technical reviewer sees the workflow, not the
+schema.
+
+### Component contracts
+
+| Component | Owns | Calls |
+|---|---|---|
+| `App` | active tab, user/case context, transcript, refresh counter, theme, access-key dialog | `/health`, `/approvals/pending`, `/tasks/{id}` |
+| `NewRequest` | composer, example prompts, transcript scroll, focused request | `POST /tasks`, `POST /tasks/{id}/continue` |
+| `TaskCard` | per-request disclosure, approval notice, clarification answer | approval decision, continuation |
+| `Approvals` | pending list, note, confirm-before-approve | `GET /approvals/pending`, decision, replay |
+| `Activity` | this conversation's timeline and totals, filter/search | `GET /approvals` |
+| `Guide` | fixed data, workflow, examples, limits | none |
+
+`refreshSignal` is a single counter every mounted panel watches, so one header
+Refresh (or a completed action) re-fetches all of them. Panels stay mounted after
+first activation; `active` triggers a re-fetch when a tab becomes visible.
+
+### Conversation lifecycle
+
+1. A submitted message creates a task and returns the full `TaskView`; it is
+   appended to the transcript immediately, before any poll.
+2. While any task is `running` or `waiting_for_approval`, the shell polls every
+   five seconds and merges each response. A completed local task is never
+   overwritten by a `running` server copy, and an older `updated_at` is ignored.
+3. A pending approval can be decided in place or on the Approvals tab. The
+task returned by the decision replaces the old copy and triggers a global sync.
+4. A serverless 404 on a decision replays the approval's signed token; a 404 on
+a clarification rebuilds the request with the new detail as a new task, since
+neither has executed a side effect.
+5. Refresh syncs. Reload starts a new conversation. New conversation clears
+the transcript, context and panel state after an explicit confirmation; server
+records remain.
+
+### Scroll and announcement rules
+
+The transcript follows new output only when the reader is already near the
+bottom; a background status update must not pull them away from an earlier
+reply. The transcript scrolls itself, not the page, so the composer stays
+reachable. New replies are announced through a polite log region; approvals
+and clarifications remain visible without opening Details.
+
+### Accessibility and language contract
+
+- Every tab, control and heading has an accessible name; heading levels are
+  sequential.
+- Keyboard paths cover tab navigation (Arrow/Home/End), the details disclosure,
+  the filter listbox and the access-key dialog (Escape closes).
+- Colour tokens meet WCAG AA in both themes. Primary buttons use `--on-brand`,
+  because white on the dark theme accent was only 2.87:1; the audit scans the
+  disabled button state too.
+- Reviewer copy stays in plain language: no HTTP status codes, raw JSON,
+  provider/model names, queue/checkpoint/instance/internal-node terms. IDs are
+  labelled "request number", "approval number" or "customer reference". The
+  browser smoke test fails if a banned term appears on any tab.
+

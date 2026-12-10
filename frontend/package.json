@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 4173 --host 127.0.0.1",
     "smoke": "node scripts/smoke.mjs",
+    "workflows": "node scripts/workflows.mjs",
     "a11y": "node scripts/a11y.mjs"
   },
   "dependencies": {

@@ -60,8 +60,8 @@ export default function TaskCard({ task, onUpdate }: {
     const prefix = replayed
       ? "This request was restored from an earlier conversation; "
       : "";
-    if (updated.status === "rejected") return `${prefix}the refund was declined; no money was sent.`;
-    return `${prefix}your decision was saved — the request is now ${statusLabel(updated.status).toLowerCase()}.`;
+    if (updated.status === "rejected") return `${prefix}The refund was declined; no money was sent.`;
+    return `${prefix}Your decision was saved — the request is now ${statusLabel(updated.status).toLowerCase()}.`;
   }
 
   async function decide(decision: "approve" | "reject") {
@@ -184,6 +184,14 @@ export default function TaskCard({ task, onUpdate }: {
           <p className="muted small">
             Approval number <code>{approval.approval_id}</code> · requested{" "}
             {relativeTime(approval.requested_at)}
+            {approval.expires_at && (
+              <>
+                {" · "}
+                {new Date(approval.expires_at).getTime() <= Date.now()
+                  ? "expired"
+                  : `expires ${relativeTime(approval.expires_at)}`}
+              </>
+            )}
           </p>
           <div className="inline-form">
             <input

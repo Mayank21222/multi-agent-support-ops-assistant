@@ -15,6 +15,7 @@
   --brand: #4a5cf0;
   --brand-deep: #3a49c9;
   --brand-soft: #eef0fe;
+  --on-brand: #ffffff;
 
   --green: #0f7a4d;
   --green-soft: #e6f6ee;
@@ -55,6 +56,8 @@
   --brand: #7d90ff;
   --brand-deep: #6378ff;
   --brand-soft: #1e2547;
+  /* Dark ink on the light accent: white on #7d90ff is only 2.87:1. */
+  --on-brand: #101322;
 
   --green: #43d17f;
   --green-soft: #132a1f;
@@ -970,7 +973,7 @@ textarea:focus {
 .btn-primary {
   background: var(--brand);
   border-color: var(--brand);
-  color: #fff;
+  color: var(--on-brand, #fff);
   box-shadow: 0 1px 2px rgba(74, 92, 240, 0.35);
 }
 
