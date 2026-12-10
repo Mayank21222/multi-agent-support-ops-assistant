@@ -970,3 +970,39 @@ fix below was found by running the browser suites, not by reading the code.
   `npm run smoke` 21/21; `npm run workflows` 63/63 with fresh desktop, dark and
   390px screenshots reviewed; `npm run a11y` (8 WCAG scans + 4 keyboard checks)
   in both themes, twice on a reused database and once with a forced safe failure.
+
+## 2026-12-10 — Milestone 35: decision deadlines, earlier-request opt-in, CI suites
+
+Follow-up to the reviewer-surface pass, based on the three remaining practical
+gaps rather than new features.
+
+- **Approvals warn before they expire, and stop accepting decisions after.**
+  A shared `approvalDeadline` helper classifies a pending approval as open,
+  urgent (under 24 hours) or expired. Both the Approvals list and the
+  in-conversation notice show an amber warning with the consequence ("the
+  refund will not be sent"), and an expired approval disables Approve, Reject
+  and the confirm step instead of letting a reviewer hit a backend rejection.
+  The one-hour path was exercised against a server started with
+  `APPROVAL_TTL_HOURS=1`; the expired branch is a two-line condition and was not
+  reachable without waiting out the minimum one-hour TTL.
+- **Activity can show earlier saved requests, but only on request.** The tab
+  stays conversation-scoped by default, preserving the original privacy-ish
+  behaviour. A `Show earlier requests` toggle (`aria-pressed`) loads
+  `GET /tasks?limit=200`, merges local full views over list rows, explains that
+  hosted records may disappear, and lets any row open in the request tab. A
+  serverless 404 now says the request is no longer saved instead of implying a
+  broken conversation. Verified by creating a request, clearing the
+  conversation, opening Activity, toggling the list and opening the older row
+  (screenshots `13-expiry-warning.png`, `14-earlier-requests.png`).
+- **CI now runs all three browser suites.** The Chrome job runs the smoke test,
+  the workflow suite (`WORKFLOW_BASE` on the preview port), and the
+  accessibility audit in that order against one fresh database, then uploads
+  `var/wf-screens` as an artifact even when the run fails. The order was
+  reproduced locally with a fresh database: smoke, workflows and a11y all pass
+  in sequence without exhausting the fixed invoice balances.
+- **Docs** list the new Activity opt-in, the deadline warning, and the CI
+  suites; the console HLD/LLD component table now records the `/tasks` call.
+- Verified: `npm run build`; smoke passed (24 checks, including the new
+  Activity toggle and its plain-language check); workflows passed; a11y passed
+  (8 WCAG scans + 4 keyboard checks); the follow-up CDP scenario passed all
+  eight checks; GitHub Actions YAML parses and declares the three jobs.

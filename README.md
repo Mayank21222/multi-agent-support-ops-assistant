@@ -198,10 +198,13 @@ the graph small makes routing accuracy, state, and failure modes testable.
   box, with a per-reply **Details** toggle for the workflow strip and a
   plain-language **What happened** history. Activity is one timeline of the
   requests and approval decisions in this conversation, with totals at the top;
-  any row opens that request. One global Refresh syncs every tab and never clears the conversation.
-  A browser reload starts a new conversation, and **New conversation** clears
-  the conversation and activity on screen without deleting server records. It is
-  a static SPA and a thin HTTP client; no workflow logic is duplicated in the
+  any row opens that request. Earlier saved requests stay hidden until the
+  reviewer chooses **Show earlier requests**. One global Refresh syncs every tab
+  and never clears the conversation. A browser reload starts a new conversation,
+  and **New conversation** clears the conversation and activity on screen
+  without deleting server records. Pending approvals show their deadline, and a
+  decision that is close to expiring is called out before the buttons. It is a
+  static SPA and a thin HTTP client; no workflow logic is duplicated in the
   browser. See [`frontend/`](frontend) and
   [`docs/deployment.md`](docs/deployment.md).
 - The evaluation runner stays in the backend (`python -m app.evaluation.runner`);
@@ -332,8 +335,9 @@ and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
 or network access is required. `.github/workflows/ci.yml` runs the backend
 correctness lint (ruff `E9`/`F`), pytest, the console type-check/build, a real
-Chrome smoke test, and an axe-core accessibility scan on every push and pull
-request.
+Chrome smoke test, the full workflow suite, and an axe-core accessibility scan
+on every push and pull request. Workflow screenshots are uploaded as an
+artifact for review.
 
 ### Browser smoke test
 

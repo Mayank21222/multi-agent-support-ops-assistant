@@ -449,7 +449,7 @@ schema.
 | `NewRequest` | composer, example prompts, transcript scroll, focused request | `POST /tasks`, `POST /tasks/{id}/continue` |
 | `TaskCard` | per-request disclosure, approval notice, clarification answer | approval decision, continuation |
 | `Approvals` | pending list, note, confirm-before-approve | `GET /approvals/pending`, decision, replay |
-| `Activity` | this conversation's timeline and totals, filter/search | `GET /approvals` |
+| `Activity` | this conversation's timeline and totals, filter/search, opt-in earlier requests | `GET /approvals`, `GET /tasks?limit=200` |
 | `Guide` | fixed data, workflow, examples, limits | none |
 
 `refreshSignal` is a single counter every mounted panel watches, so one header
@@ -471,6 +471,9 @@ neither has executed a side effect.
 5. Refresh syncs. Reload starts a new conversation. New conversation clears
 the transcript, context and panel state after an explicit confirmation; server
 records remain.
+6. Activity is conversation-scoped by default. **Show earlier requests** opts
+into `GET /tasks`, merging saved rows behind the local copies; a row that the
+server no longer holds shows a plain-language explanation instead of an error.
 
 ### Scroll and announcement rules
 

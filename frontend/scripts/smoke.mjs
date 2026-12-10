@@ -341,6 +341,20 @@ async function main() {
   );
   await checkPlain("activity");
 
+  // Earlier saved requests are opt-in, and the control must say what it does.
+  const toggled = await evaluate(`(() => {
+    const button = document.querySelector('.toolbar-toggle');
+    if (!button || !button.textContent.includes('Show earlier requests')) return false;
+    button.click();
+    return true;
+  })()`);
+  check(toggled, "activity offers earlier saved requests");
+  await waitFor(
+    "document.querySelector('.toolbar-toggle')?.getAttribute('aria-pressed') === 'true'",
+    "earlier requests can be shown",
+  );
+  await checkPlain("activity with earlier requests");
+
   await openTab("Guide");
   await waitFor("document.body.innerText.includes('How it works, step by step')", "guide tab renders");
   await checkPlain("guide");

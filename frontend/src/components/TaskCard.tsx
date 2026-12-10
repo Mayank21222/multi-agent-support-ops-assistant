@@ -9,6 +9,7 @@ import {
   ErrorBanner,
   Notice,
   Spinner,
+  approvalDeadline,
   money,
   relativeTime,
   statusLabel,
@@ -45,6 +46,8 @@ export default function TaskCard({ task, onUpdate }: {
   const approval = task.approval;
   const needsApproval = approval?.status === "pending";
   const needsAnswer = task.status === "waiting_for_clarification";
+  const deadline = approvalDeadline(approval?.expires_at);
+  const expired = deadline?.expired ?? false;
 
   function finishDecision(updated: TaskView, replayed: boolean) {
     setConfirming(false);
@@ -184,15 +187,20 @@ export default function TaskCard({ task, onUpdate }: {
           <p className="muted small">
             Approval number <code>{approval.approval_id}</code> · requested{" "}
             {relativeTime(approval.requested_at)}
-            {approval.expires_at && (
+            {deadline && (
               <>
                 {" · "}
-                {new Date(approval.expires_at).getTime() <= Date.now()
-                  ? "expired"
-                  : `expires ${relativeTime(approval.expires_at)}`}
+                <span className={deadline.urgent ? "is-urgent" : undefined}>{deadline.label}</span>
               </>
             )}
           </p>
+          {deadline && deadline.urgent && (
+            <p className="approval-deadline" role="status">
+              {deadline.expired
+                ? "This approval has expired. Nothing was sent, and it can no longer be decided here."
+                : "This approval will expire soon. Decide before then, or the refund will not be sent."}
+            </p>
+          )}
           <div className="inline-form">
             <input
               value={note}
@@ -205,7 +213,7 @@ export default function TaskCard({ task, onUpdate }: {
                 <button
                   className="btn btn-approve"
                   onClick={() => void decide("approve")}
-                  disabled={busy !== null}
+                  disabled={busy !== null || expired}
                   aria-busy={busy === "approve"}
                 >
                   {busy === "approve" ? (
@@ -214,7 +222,11 @@ export default function TaskCard({ task, onUpdate }: {
                     `Confirm ${money(approval.amount_inr)} refund`
                   )}
                 </button>
-                <button className="btn" onClick={() => setConfirming(false)} disabled={busy !== null}>
+                <button
+                  className="btn"
+                  onClick={() => setConfirming(false)}
+                  disabled={busy !== null || expired}
+                >
                   Cancel
                 </button>
               </>
@@ -223,14 +235,14 @@ export default function TaskCard({ task, onUpdate }: {
                 <button
                   className="btn btn-approve"
                   onClick={() => setConfirming(true)}
-                  disabled={busy !== null}
+                  disabled={busy !== null || expired}
                 >
                   Approve…
                 </button>
                 <button
                   className="btn btn-reject"
                   onClick={() => void decide("reject")}
-                  disabled={busy !== null}
+                  disabled={busy !== null || expired}
                   aria-busy={busy === "reject"}
                 >
                   {busy === "reject" ? <Spinner label="Rejecting…" /> : "Reject"}

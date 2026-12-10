@@ -63,8 +63,8 @@ jobs:
       - name: Build
         run: npm run build --prefix frontend
 
-  smoke:
-    name: Browser smoke (Chrome + CDP)
+  browser:
+    name: Browser suites (smoke + workflows + a11y)
     runs-on: ubuntu-latest
     env:
       LLM_PROVIDER: rulebased
@@ -96,7 +96,7 @@ jobs:
           npm ci --prefix frontend
           npm run build --prefix frontend
 
-      - name: Start API and preview, then run the smoke test
+      - name: Start API and preview, then run every browser suite
         run: |
           (cd backend && nohup python -m uvicorn app.main:create_app --factory --port 8000 > /tmp/api.log 2>&1 &)
           (cd frontend && nohup npm run preview > /tmp/preview.log 2>&1 &)
@@ -109,7 +109,16 @@ jobs:
           curl -sf http://127.0.0.1:8000/health
           curl -sf http://127.0.0.1:4173/ >/dev/null
           SMOKE_BASE=http://127.0.0.1:4173 node frontend/scripts/smoke.mjs
+          WORKFLOW_BASE=http://127.0.0.1:4173 WORKFLOW_SHOTS=var/wf-screens node frontend/scripts/workflows.mjs
           SMOKE_BASE=http://127.0.0.1:4173 npm run a11y --prefix frontend
+
+      - name: Upload workflow screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workflow-screenshots
+          path: var/wf-screens
+          if-no-files-found: ignore
 
       - name: Show logs on failure
         if: failure()

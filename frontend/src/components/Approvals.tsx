@@ -11,6 +11,7 @@ import {
   Notice,
   Spinner,
   StatusPill,
+  approvalDeadline,
   money,
   relativeTime,
   statusLabel,
@@ -24,13 +25,6 @@ type ApprovalContext = {
   policy_limit_inr?: number;
   request?: string;
 };
-
-/** A decision that silently ages out is worse than a visible deadline. */
-function expiryLabel(expiresAt: string): string {
-  const at = new Date(expiresAt).getTime();
-  if (Number.isNaN(at)) return "";
-  return at <= Date.now() ? "expired" : `expires ${relativeTime(expiresAt)}`;
-}
 
 export default function Approvals({
   onDecided,
@@ -175,7 +169,10 @@ export default function Approvals({
       <div className="approval-list">
         {pending.map((approval) => {
           const context = (approval.context ?? {}) as ApprovalContext;
-          const disabled = busy === approval.approval_id;
+          const busyNow = busy === approval.approval_id;
+          const deadline = approvalDeadline(approval.expires_at);
+          const expired = deadline?.expired ?? false;
+          const disabled = busyNow || expired;
           return (
             <article key={approval.approval_id} className="approval">
               <header>
@@ -196,9 +193,12 @@ export default function Approvals({
                         {relativeTime(approval.requested_at)}
                       </time>
                     </span>
-                    {approval.expires_at && (
-                      <span title={timestamp(approval.expires_at)}>
-                        {expiryLabel(approval.expires_at)}
+                    {deadline && (
+                      <span
+                        className={deadline.urgent ? "is-urgent" : undefined}
+                        title={timestamp(approval.expires_at)}
+                      >
+                        {deadline.label}
                       </span>
                     )}
                   </div>
@@ -237,6 +237,14 @@ export default function Approvals({
                 Customer reference {approval.user_id} · Case {approval.case_id}
               </p>
 
+              {deadline && deadline.urgent && (
+                <p className="approval-deadline" role="status">
+                  {deadline.expired
+                    ? "This approval has expired. Nothing was sent, and it can no longer be decided here."
+                    : "This approval will expire soon. Decide before then, or the refund will not be sent."}
+                </p>
+              )}
+
               <div className="inline-form">
                 <input
                   value={notes[approval.approval_id] ?? ""}
@@ -254,10 +262,10 @@ export default function Approvals({
                     <button
                       className="btn btn-approve"
                       disabled={disabled}
-                      aria-busy={disabled}
+                      aria-busy={busyNow}
                       onClick={() => void decide(approval, "approve")}
                     >
-                      {disabled ? (
+                      {busyNow ? (
                         <Spinner label="Sending…" />
                       ) : (
                         `Confirm ${money(approval.amount_inr)} refund`
@@ -279,10 +287,10 @@ export default function Approvals({
                     <button
                       className="btn btn-reject"
                       disabled={disabled}
-                      aria-busy={busy === approval.approval_id}
+                      aria-busy={busyNow}
                       onClick={() => void decide(approval, "reject")}
                     >
-                      {busy === approval.approval_id ? <Spinner /> : "Reject"}
+                      {busyNow ? <Spinner /> : "Reject"}
                     </button>
                   </>
                 )}

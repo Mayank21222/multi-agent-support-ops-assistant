@@ -83,6 +83,9 @@ export default function Activity({
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [kind, setKind] = useState<Kind>("all");
   const [query, setQuery] = useState("");
+  // Earlier requests stay hidden by default; a reviewer opts in explicitly
+  // instead of the list silently growing with unrelated saved history.
+  const [includeEarlier, setIncludeEarlier] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [opening, setOpening] = useState<string | null>(null);
@@ -90,27 +93,36 @@ export default function Activity({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      // Activity is scoped to this browser session: a browser refresh starts a
-      // new session, so server history from an earlier session must not appear
-      // here. Only the requests this browser already knows about are shown.
-      const knownIds = new Set(knownRef.current.map((task) => task.task_id));
+      const known = knownRef.current;
+      const knownIds = new Set(known.map((task) => task.task_id));
       const approvalList = await api<Approval[]>("/approvals");
-      const sessionApprovals = approvalList.filter((approval) =>
-        knownIds.has(approval.task_id),
+      let taskList = known.map((task) => task as TaskRecord);
+      let approvalFeed = approvalList.filter((approval) => knownIds.has(approval.task_id));
+
+      if (includeEarlier) {
+        // Saved requests from earlier conversations. A local copy always wins:
+        // it is the full view, while the list endpoint returns task rows only.
+        const saved = await api<TaskRecord[]>("/tasks?limit=200");
+        const byId = new Map<string, TaskRecord>();
+        for (const task of saved) byId.set(task.task_id, task);
+        for (const task of known) byId.set(task.task_id, task as TaskRecord);
+        taskList = [...byId.values()];
+        approvalFeed = approvalList;
+      }
+
+      setTasks(
+        taskList
+          .sort((a, b) => atTime(b.created_at) - atTime(a.created_at))
+          .slice(0, 200),
       );
-      const sessionTasks = knownRef.current
-        .map((task) => task as TaskRecord)
-        .sort((a, b) => atTime(b.created_at) - atTime(a.created_at))
-        .slice(0, 200);
-      setTasks(sessionTasks);
-      setApprovals(sessionApprovals);
+      setApprovals(approvalFeed);
       setError(null);
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [includeEarlier]);
 
   const seen = useRef<{ active: boolean; signal: number } | null>(null);
   useEffect(() => {
@@ -198,7 +210,7 @@ export default function Activity({
     } catch (err) {
       setError(
         err instanceof ApiError && err.status === 404
-          ? "This request belonged to an earlier conversation that has ended. Send it again from the New request tab to see it here."
+          ? "That request is no longer saved by the demo. Send it again from the New request tab to see it here."
           : (err as Error).message,
       );
     } finally {
@@ -208,8 +220,12 @@ export default function Activity({
 
   return (
     <Card
-      title="This conversation"
-      subtitle="Every request and every approval decision in this conversation, newest first."
+      title={includeEarlier ? "Activity" : "This conversation"}
+      subtitle={
+        includeEarlier
+          ? "Requests and approval decisions saved by this demo, newest first."
+          : "Requests and approval decisions in this conversation, newest first."
+      }
     >
       <div className="metrics activity-summary">
         <Metric label="Requests" value={totals.requests} />
@@ -227,18 +243,43 @@ export default function Activity({
           aria-label="Filter activity"
         />
         <Select value={kind} options={KIND_OPTIONS} onChange={setKind} ariaLabel="Filter activity" />
+        <button
+          type="button"
+          className="btn toolbar-toggle"
+          aria-pressed={includeEarlier}
+          onClick={() => setIncludeEarlier((current) => !current)}
+          title="Include requests saved earlier by the demo, not only this conversation"
+        >
+          {includeEarlier ? "Showing earlier requests" : "Show earlier requests"}
+        </button>
         <span className="muted small toolbar-note">
           {visible.length} of {feed.length} shown
         </span>
       </div>
+
+      {includeEarlier && (
+        <p className="muted small activity-note">
+          Earlier requests saved by this demo are included. The hosted demo can clear its
+          records when it restarts, so older rows may be unavailable.
+        </p>
+      )}
 
       <ErrorBanner message={error} />
 
       {loading && feed.length === 0 && <ListSkeleton rows={4} />}
       {!loading && feed.length === 0 && (
         <Empty>
-          Nothing has happened in this conversation yet. Send a request from the <strong>New request</strong>{" "}
-          tab and it will appear here with its outcome.
+          {includeEarlier ? (
+            <>
+              No saved requests were found. Send one from the <strong>New request</strong> tab
+              and it will appear here.
+            </>
+          ) : (
+            <>
+              Nothing has happened in this conversation yet. Send a request from the{" "}
+              <strong>New request</strong> tab and it will appear here with its outcome.
+            </>
+          )}
         </Empty>
       )}
       {feed.length > 0 && visible.length === 0 && (
@@ -301,7 +342,9 @@ export default function Activity({
       </ul>
 
       <p className="muted small activity-foot">
-        Totals cover the requests and approvals in this conversation.
+        {includeEarlier
+          ? "Totals cover this conversation and the earlier saved requests you chose to show."
+          : "Totals cover the requests and approvals in this conversation."}
       </p>
     </Card>
   );

@@ -1503,6 +1503,23 @@ details[open] > summary::before {
   margin-top: 2px;
 }
 
+.approval-meta .is-urgent,
+.task .is-urgent {
+  color: var(--amber);
+  font-weight: 650;
+}
+
+/* A deadline close to running out must be visible before the buttons. */
+.approval-deadline {
+  margin: 4px 0 12px;
+  padding: 8px 11px;
+  border-left: 3px solid var(--amber);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--amber-soft);
+  color: var(--ink-2);
+  font-size: 0.82rem;
+}
+
 .approval-id {
   display: inline-flex;
   align-items: baseline;
@@ -1868,6 +1885,16 @@ details[open] > summary::before {
 
 .toolbar-note {
   margin-left: auto;
+}
+
+.toolbar .toolbar-toggle[aria-pressed="true"] {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--ink);
+}
+
+.activity-note {
+  margin: -4px 0 12px;
 }
 
 /* provider KPI ------------------------------------------------------------ */

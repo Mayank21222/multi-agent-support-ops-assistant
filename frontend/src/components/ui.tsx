@@ -344,6 +344,31 @@ export function timestamp(value: string | null | undefined): string {
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
 }
 
+const EXPIRY_WARNING_MS = 24 * 60 * 60 * 1000;
+
+export type ApprovalDeadline = {
+  label: string;
+  /** Less than a day left: worth surfacing before the reviewer starts. */
+  urgent: boolean;
+  expired: boolean;
+};
+
+/** Human deadline for a pending approval, or null when none was recorded. */
+export function approvalDeadline(
+  expiresAt: string | null | undefined,
+): ApprovalDeadline | null {
+  if (!expiresAt) return null;
+  const at = new Date(expiresAt).getTime();
+  if (Number.isNaN(at)) return null;
+  const remaining = at - Date.now();
+  if (remaining <= 0) return { label: "expired", urgent: true, expired: true };
+  return {
+    label: `expires ${relativeTime(expiresAt)}`,
+    urgent: remaining <= EXPIRY_WARNING_MS,
+    expired: false,
+  };
+}
+
 export function relativeTime(value: string | null | undefined): string {
   if (!value) return "—";
   const parsed = new Date(value).getTime();
