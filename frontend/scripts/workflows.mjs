@@ -730,6 +730,27 @@ async function main() {
     })()`,
     "the restored request keeps its question and answer",
   );
+  const restoredStoryView = await api(`/api/tasks/${pendingStory.task_id}`);
+  const restoredRoles = restoredStoryView.conversation.map((turn) => turn.role).join(",");
+  check(
+    restoredRoles === "user,assistant",
+    `the saved copy holds both messages in order (${restoredRoles || "none"})`,
+  );
+  check(
+    restoredStoryView.conversation[0]?.content.includes("INV-4001"),
+    "the restored question is the original ask",
+  );
+  const bubbles = await evaluate(`(() => {
+    const asks = [...document.querySelectorAll('.chat-bubble.chat-user')]
+      .filter((node) => node.textContent.includes('INV-4001'));
+    const answers = [...document.querySelectorAll('.chat-bubble.chat-assistant')]
+      .filter((node) => node.textContent.includes('Confirmation number rfd_'));
+    return { asks: asks.length, answers: answers.length };
+  })()`);
+  check(
+    bubbles.asks === 1 && bubbles.answers === 1,
+    `the screen shows one question and one answer (${bubbles.asks}/${bubbles.answers})`,
+  );
   const restoredRefunds = (await api("/api/admin/export")).refunds.length;
   check(
     restoredRefunds === refundsBefore,

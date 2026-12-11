@@ -353,7 +353,12 @@ or network access is required. `.github/workflows/ci.yml` runs the backend
 correctness lint (ruff `E9`/`F`), pytest, the console type-check/build, a real
 Chrome smoke test, the full workflow suite (including a stage-by-stage
 seven-step billing trace and a save → forgotten → restore recovery run), and an
-axe-core accessibility scan on every push and pull request. Workflow screenshots are uploaded as an artifact for review.
+axe-core accessibility scan on every push and pull request. Workflow screenshots
+are uploaded as an artifact for review. A separate job checks the deployed demo
+once a day and on demand: a health probe plus the accessibility audit (the one
+suite written to tolerate spent sample balances and an empty server instance).
+Smoke and the workflow suite stay on the local server because they need fresh
+sample balances and one of them clears demo records.
 
 ### Browser smoke test
 

@@ -58,6 +58,14 @@ function stepFor(entry: LogEntry): HistoryStep | null {
     return label ? make(label) : null;
   }
 
+  if (node === "support_worker" && event === "worker_completed") {
+    const source = text(data.source);
+    return make(
+      source ? `Support answered from ${source}` : "The support team answered",
+      "good",
+    );
+  }
+
   if (
     (node === "supervisor" && event === "clarification_requested") ||
     (node === "clarify" && event === "clarification_sent")

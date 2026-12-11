@@ -1232,3 +1232,26 @@ reviewer a way to keep the records themselves.
   README documents the same for local runs.
 - Verified: the full sequence smoke → workflows → a11y passed on a fresh
   database, plus pytest (144, 124 passed, 20 skipped), ruff and the build.
+
+## 2026-12-11 — Milestone 44: answer sources, a stricter restore check, a live audit
+
+- **Every Support reply says where its words came from.** The support node
+  records a plain-language source on its completion event (for example "the
+  note that no support hours are published for this demo"), and the request
+  details show it as "Support answered from …" in the plain-language history.
+  The task header and Activity now name the owner **Support** instead of
+  "Direct answer".
+- **The restore walkthrough checks both messages.** The workflow suite now
+  asserts the saved copy holds `user,assistant` in order, that the question is
+  the original ask, and that the screen shows exactly one question bubble and
+  one answer bubble — not merely that a confirmation number appears somewhere.
+- **CI now watches the deployed demo.** A scheduled (and on-demand) job probes
+  `/api/health` and runs the accessibility audit against
+  https://support-ops-assistant.vercel.app. The audit learned to skip the
+  keyboard restore when the export comes back empty from a different serverless
+  instance, instead of failing on a condition the live demo cannot control.
+  Smoke and the workflow suite stay local: they need fresh sample balances, and
+  the workflow suite deliberately clears demo records.
+- Verified: pytest 144 (124 passed, 20 skipped), ruff, build, the full local
+  smoke → workflows → a11y sequence on a fresh database with the limiter off,
+  and the live accessibility audit against the deployed site.

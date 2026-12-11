@@ -39,6 +39,7 @@ function atTime(value: string | null | undefined): number {
 function ownerLabel(task: TaskRecord): string {
   if (task.worker === "billing" || task.route === "billing_worker") return "Billing";
   if (task.worker === "technical" || task.route === "technical_worker") return "Technical";
+  if (task.worker === "support") return "Support";
   if (task.route === "clarify") return "More detail";
   if (task.route === "respond") return "Direct answer";
   const fallback = task.worker || task.route || "Handled";

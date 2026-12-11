@@ -237,6 +237,40 @@ def _compose_general_answer(request: str) -> str:
     )
 
 
+def _general_answer_source(request: str) -> str:
+    """Name the documented source a general answer came from.
+
+    Shown in the request details so a reviewer can see the Support team did not
+    invent hours, contact details or a policy. Kept in plain words.
+    """
+    lower = request.lower()
+    if any(term in lower for term in ("support hours", "opening hours", "business hours")):
+        return "the note that no support hours are published for this demo"
+    if any(
+        term in lower
+        for term in (
+            "human",
+            "real person",
+            "talk to",
+            "speak to",
+            "contact",
+            "phone",
+            "email",
+        )
+    ):
+        return "the refund rule and the contact details in your plan"
+    if any(term in lower for term in ("account", "plan", "subscription")):
+        return "what this demo can and cannot change"
+    if any(term in lower for term in ("thanks", "thank you")):
+        return "your message"
+    if any(
+        term in lower
+        for term in ("hello", "hi", "hey", "good morning", "good afternoon", "good evening")
+    ):
+        return "the examples on the Guide page"
+    return "the help information in this demo"
+
+
 def _compose_memory_answer(facts: list[MemoryFact], request: str) -> str:
     if not facts:
         return (
@@ -642,6 +676,7 @@ def support_worker_node(state: WorkflowState, deps: GraphDeps) -> Command:
             "worker_completed",
             step,
             status="completed",
+            source=_general_answer_source(state.get("request", "")),
         ),
     ]
     return Command(

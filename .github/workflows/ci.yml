@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  schedule:
+    # Catch a deployment that stops serving the console, without touching it
+    # after every commit.
+    - cron: "0 6 * * *"
 
 permissions:
   contents: read
@@ -128,3 +133,31 @@ jobs:
         run: |
           echo "--- API ---"; tail -100 /tmp/api.log || true
           echo "--- preview ---"; tail -60 /tmp/preview.log || true
+
+  live:
+    name: Deployed demo (health + accessibility)
+    # Smoke and the workflow suite need fresh sample balances and one suite
+    # clears demo records, so both stay on the local server. The accessibility
+    # audit is written to tolerate spent balances and reuses whatever the
+    # shared demo holds, which makes it the right suite for the live site.
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install console dependencies
+        run: npm ci --prefix frontend
+
+      - name: Health check the deployed demo
+        run: curl -sf --max-time 30 https://support-ops-assistant.vercel.app/api/health
+
+      - name: Accessibility audit the deployed demo
+        env:
+          SMOKE_BASE: https://support-ops-assistant.vercel.app
+        run: npm run a11y --prefix frontend

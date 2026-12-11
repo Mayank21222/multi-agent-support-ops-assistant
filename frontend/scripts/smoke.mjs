@@ -374,6 +374,10 @@ async function main() {
     "[...document.querySelectorAll('.pipeline-label')].some((n) => n.textContent.trim() === 'Support team')",
   );
   check(supportStage, "the general question is handled by the Support team");
+  const sourceShown = await evaluate(
+    "[...document.querySelectorAll('.history-label')].some((n) => n.textContent.startsWith('Support answered from'))",
+  );
+  check(sourceShown, "the Support reply says where its answer came from");
   await checkPlain("general question");
 
   // True phone width: no horizontal overflow.

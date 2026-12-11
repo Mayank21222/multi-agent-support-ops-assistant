@@ -107,6 +107,16 @@ def test_general_question_is_answered_without_inventing_policy(client):
     nodes = [entry.get("node") for entry in answered["execution_log"]]
     assert "supervisor" in nodes and "support_worker" in nodes
     assert "billing_worker" not in nodes and "technical_worker" not in nodes
+    # The source of the answer is recorded so the details can say where the
+    # Support team's words came from.
+    support_done = [
+        entry
+        for entry in answered["execution_log"]
+        if entry.get("node") == "support_worker"
+        and entry.get("event") == "worker_completed"
+    ]
+    assert support_done, "the support step must record its completion"
+    assert "no support hours are published" in support_done[0]["data"]["source"]
 
     # "help" must not turn an unrelated request into a general-support answer.
     unrelated = client.post(
