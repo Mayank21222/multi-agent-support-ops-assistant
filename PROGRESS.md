@@ -1006,3 +1006,46 @@ gaps rather than new features.
   Activity toggle and its plain-language check); workflows passed; a11y passed
   (8 WCAG scans + 4 keyboard checks); the follow-up CDP scenario passed all
   eight checks; GitHub Actions YAML parses and declares the three jobs.
+
+## 2026-12-10 — Milestone 36: traced the seven-step workflow end to end
+
+Walked the customer story literally — message → supervisor → specialist →
+information check → human approval → action → visible reply → saved record —
+against a fresh rule-based backend, asserting both the API state and the DOM at
+each stage.
+
+- **Billing refund (steps 1-7):** a ₹500 refund request on INV-1001 routed to
+  `billing_worker`, called `lookup_customer` and `prepare_refund`, paused at a
+  pending approval, completed with a single `rfd_` confirmation after approval,
+  and survived a hard reload. Activity with **Show earlier requests** reopened
+  the same task with the same reply. 33 assertions, screenshots 20-24.
+- **Fixed: a clarification answer lost the refund intent and the original
+  request.** `POST /tasks/{id}/continue` invoked the graph with only the short
+  answer ("₹500 for invoice INV-1001"), so the billing worker produced a
+  read-only billing summary and the task row's request was overwritten. The
+  continuation now sends `<original request>\n\nMore detail: <answer>` (with
+  the existing length guard falling back to the answer), preserving both intent
+  and conversation history. Added a regression test; pytest is now 118 passed,
+  20 skipped. Screenshots 27-29 cover the prompt's exact delayed-order example
+  through clarification, approval and completion.
+- **Fixed: the pipeline placed the information check after the refund.** The
+  `Check details` label was attached to the post-action `validate_result` node,
+  so a pending approval showed no check and a completed refund showed check
+  after money was sent. The information check is now a stage immediately after
+  the specialist and before the approval gate, while the post-action node is
+  labelled **Final check**. The completed track reads Assistant → Billing team →
+  Check details → Your approval → Refund → Final check → Reply → Saved.
+- **Fixed: toasts stacked over the page on mobile.** Rapid actions produced
+  eight overlapping notices that covered most of a 390px screen. The provider
+  now keeps at most three distinct toasts and ignores an identical message that
+  is already visible.
+- **Rendering:** customer bubbles and replies use `pre-line`, so the preserved
+  "More detail:" line (and any multi-line answer) is readable instead of being
+  collapsed into one line.
+- **Branches:** technical troubleshooting (no approval), a ₹40 auto-approved
+  refund (no approval), and the exact "My order was delayed. Can I get a
+  refund?" example (clarify, then approve) all passed with screenshots 25-29.
+- Verified after the fixes: `npm run build`; smoke (24 checks), workflows and
+  a11y (8 scans + 4 keyboard checks) in CI order on one fresh database; the
+  seven-step trace passed all 33 assertions with no page errors; pytest 118
+  passed, 20 skipped.

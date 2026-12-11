@@ -2967,6 +2967,11 @@ code {
   max-width: 100%;
 }
 
+.chat-user p,
+.chat-answer {
+  white-space: pre-line;
+}
+
 .chat-user {
   background: var(--brand-soft);
   border: 1px solid var(--line);

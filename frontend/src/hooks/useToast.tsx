@@ -32,7 +32,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const push = useCallback((message: string, tone: Tone = "info") => {
     const id = nextId.current++;
-    setToasts((current) => [...current, { id, tone, message }]);
+    setToasts((current) => {
+      // Repeating the same confirmation adds noise, and a long stack can cover
+      // most of a phone screen. Keep only the newest distinct three.
+      if (current.some((toast) => toast.message === message && toast.tone === tone)) {
+        return current;
+      }
+      return [...current, { id, tone, message }].slice(-3);
+    });
     const timer = window.setTimeout(() => {
       setToasts((current) => current.filter((toast) => toast.id !== id));
       timers.current = timers.current.filter((item) => item !== timer);

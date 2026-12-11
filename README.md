@@ -214,7 +214,7 @@ the graph small makes routing accuracy, state, and failure modes testable.
 - Optional ChromaDB memory adapter (disabled by default).
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 137 pytest tests (117 passed, 20 skipped without a shared database) covering
+- 138 pytest tests (118 passed, 20 skipped without a shared database) covering
   approval safety and expiry, approval/refund concurrency, cross-instance task
   reads, memory isolation and pruning, queue leases and semantics, routing,
   guardrails, tools, API contracts, shared rate limiting, API-key roles, Gemini
@@ -328,7 +328,7 @@ not just the last completed one.
 .venv/bin/python -m pytest
 ```
 
-Expected: `117 passed, 20 skipped` without a shared database. Set
+Expected: `118 passed, 20 skipped` without a shared database. Set
 `TEST_SHARED_DATABASE_URL` to a Postgres URL to run the 18 shared integration
 tests that otherwise skip (runtime and HTTP). The suite uses temporary databases
 and does not touch
@@ -715,7 +715,7 @@ backend/
   data/
     synthetic/support_data.json
     evaluation/support_tasks.jsonl
-  tests/                137 pytest tests (117 passed, 20 skipped without Postgres)
+  tests/                138 pytest tests (118 passed, 20 skipped without Postgres)
   index.py              Vercel Python entry point (FastAPI as a service)
   Dockerfile            backend image
   requirements.txt      Python runtime dependencies (Vercel and Docker)

@@ -18,7 +18,7 @@ const STAGE_FOR: Record<string, { key: string; label: string }> = {
   supervisor: { key: "supervisor", label: "Assistant" },
   billing_worker: { key: "billing", label: "Billing team" },
   technical_worker: { key: "technical", label: "Technical team" },
-  validate_result: { key: "check", label: "Check details" },
+  validate_result: { key: "final_check", label: "Final check" },
   approval_gate: { key: "approval", label: "Your approval" },
   execute_refund: { key: "action", label: "Refund" },
   cancel_refund: { key: "action", label: "Refund" },
@@ -60,6 +60,20 @@ function buildStages(task: TaskView): Stage[] {
     // Attribute the time until the next log entry to this stage.
     stage.ms += msBetween(entry.ts, entries[index + 1]?.ts);
   });
+
+  // The information check happens inside the specialist before any approval,
+  // so show it there even though the log has no separate node for it.
+  const specialist = stages.findIndex(
+    (stage) => stage.key === "billing" || stage.key === "technical",
+  );
+  if (specialist >= 0) {
+    stages.splice(specialist + 1, 0, {
+      key: "check",
+      label: "Check details",
+      ms: 0,
+      state: "done",
+    });
+  }
 
   // A task created moments ago has no log yet: preview the expected path.
   if (stages.length === 0) {

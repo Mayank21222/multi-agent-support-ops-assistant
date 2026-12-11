@@ -62,6 +62,27 @@ def test_clarification_pauses_and_resumes(runtime):
     assert runtime.db.get_task(paused.task_id).clarification_question is None
 
 
+def test_billing_clarification_keeps_the_original_refund_context(runtime):
+    paused = runtime.run_task(
+        user_id="cust_001", message="My order was delayed. Can I get a refund?"
+    )
+    assert paused.status.value == "waiting_for_clarification"
+
+    resumed = runtime.run_task(
+        user_id="cust_001",
+        message="₹500 for invoice INV-1001",
+        thread_id=paused.thread_id,
+    )
+
+    # The short answer has no refund words of its own; the original ask must
+    # still reach the billing worker, and must remain in the saved request.
+    assert resumed.task_id == paused.task_id
+    assert resumed.status.value == "waiting_for_approval"
+    assert resumed.approval is not None
+    assert resumed.approval.amount_inr == 500
+    assert "My order was delayed" in resumed.request
+
+
 def test_continuing_unknown_thread_fails(runtime):
     from app.runtime import NotFoundError
 

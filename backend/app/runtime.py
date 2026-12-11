@@ -505,8 +505,17 @@ class Runtime:
                 "task_continued",
                 {"request_preview": mask_sensitive(request.message, 200)},
             )
+            # A clarification answer is usually just the missing detail ("₹500
+            # for INV-1001") and has no intent words of its own. Keep the
+            # original request in front of it so routing and refund parsing see
+            # the whole ask, and so the saved request is not overwritten by the
+            # answer. The fallback matches the serverless rebuild path.
+            answer = request.message.strip()
+            combined = f"{task.request.strip()}\n\nMore detail: {answer}"
+            if len(combined) > self.settings.max_request_chars:
+                combined = answer
             try:
-                self.graph.invoke({"request": request.message}, config)
+                self.graph.invoke({"request": combined}, config)
             except Exception as exc:  # noqa: BLE001
                 view = self._record_graph_failure(task.task_id, task.thread_id, exc)
                 self._remember_continuation(request, view)
