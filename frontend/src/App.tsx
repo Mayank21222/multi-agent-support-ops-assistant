@@ -1,7 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api, getApiKey, setApiKey } from "./api";
+import { SIGNED_OUT_EVENT, clearToken, getToken } from "./auth";
 import { clearSession } from "./session";
-import type { Approval, Health, TaskView } from "./types";
+import type { Account, Approval, Health, TaskView } from "./types";
+import SignIn from "./components/SignIn";
 import Sidebar from "./components/Sidebar";
 import { Spinner, relativeTime } from "./components/ui";
 import { IconAlert, IconMoon, IconPlus, IconRefresh, IconSun } from "./icons";
@@ -88,6 +90,10 @@ function Console() {
   const [confirmNewSession, setConfirmNewSession] = useState(false);
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
   const [keyDraft, setKeyDraft] = useState("");
+  // Optional sign-in. Guests keep the open demo; an account pins the console to
+  // one sample customer and adds a password-protected session.
+  const [account, setAccount] = useState<Account | null>(null);
+  const [signInOpen, setSignInOpen] = useState(false);
   const keyInputRef = useRef<HTMLInputElement>(null);
   const threadRef = useRef<TaskView[]>([]);
   // Overlapping polls are possible (5s live poll + manual Refresh); only the
@@ -137,6 +143,45 @@ function Console() {
     }
     return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   });
+
+  // Restore a stored session once, before the first sync writes anything.
+  useEffect(() => {
+    if (!getToken()) return;
+    let cancelled = false;
+    api<Account>("/auth/me")
+      .then((next) => {
+        if (cancelled) return;
+        setAccount(next);
+        setUserId(next.customer_id);
+      })
+      .catch(() => {
+        // api.ts already dropped a token the API rejected.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const accountRef = useRef<Account | null>(null);
+  useEffect(() => {
+    accountRef.current = account;
+  }, [account]);
+
+  // A rejected session falls back to the open demo instead of a dead console.
+  useEffect(() => {
+    function onSignedOut() {
+      if (!accountRef.current) return;
+      accountRef.current = null;
+      setAccount(null);
+      setUserId("cust_001");
+      toast.push(
+        "Your sign-in ended, so the console is back in guest mode. Sign in again to see your own requests.",
+        "info",
+      );
+    }
+    window.addEventListener(SIGNED_OUT_EVENT, onSignedOut);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
+  }, [toast]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -232,11 +277,39 @@ function Console() {
   /** Ask before discarding the saved conversation. */
   const requestNewSession = useCallback(() => setConfirmNewSession(true), []);
 
+  /** Adopt a freshly created session and point the console at its customer. */
+  const onSignedIn = useCallback(
+    (next: Account) => {
+      setAccount(next);
+      accountRef.current = next;
+      setUserId(next.customer_id);
+      setSignInOpen(false);
+      setFocusTaskId(null);
+      toast.push(
+        `Signed in as ${next.display_name}. Requests now use the ${next.customer_id} customer.`,
+        "success",
+      );
+      void refresh();
+    },
+    [refresh, toast],
+  );
+
+  const signOut = useCallback(() => {
+    // Clear the token directly (not via clearToken) so the expiry notice is not
+    // shown for a deliberate sign-out.
+    setAccount(null);
+    accountRef.current = null;
+    setUserId("cust_001");
+    clearToken("manual");
+    toast.push("Signed out. The console is in guest mode again.", "info");
+    void refresh();
+  }, [refresh, toast]);
+
   /** A clean console: no conversation, no cached lists, default context. */
   const startNewSession = useCallback(() => {
     clearSession();
     applyTask(null);
-    setUserId("cust_001");
+    setUserId(account?.customer_id ?? "cust_001");
     setCaseId("");
     setFocusTaskId(null);
     setConfirmNewSession(false);
@@ -249,7 +322,7 @@ function Console() {
     setRefreshSignal((current) => current + 1);
     void refresh();
     toast.push("New conversation started — the conversation and activity on screen were cleared.", "info");
-  }, [applyTask, refresh, toast]);
+  }, [account, applyTask, refresh, toast]);
 
   useEffect(() => {
     // A browser refresh starts a new session. Remove a conversation left by an
@@ -333,6 +406,7 @@ function Console() {
           <NewRequest
             thread={thread}
             userId={userId}
+            lockedUserId={account?.customer_id ?? null}
             caseId={caseId}
             focusTaskId={focusTaskId}
             focusNonce={focusNonce}
@@ -406,6 +480,31 @@ function Console() {
               <p className="muted">{section.description}</p>
             </div>
             <div className="head-actions">
+              {account ? (
+                <>
+                  <span
+                    className="account-chip"
+                    title={`Signed in as ${account.email}. Requests use the ${account.customer_id} customer.`}
+                  >
+                    {account.display_name}
+                  </span>
+                  <button
+                    className="btn btn-ghost"
+                    onClick={signOut}
+                    title="Sign out and return to guest mode"
+                  >
+                    <span>Sign out</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => setSignInOpen(true)}
+                  title="Optional: sign in so your requests are private to your own account"
+                >
+                  <span>Sign in</span>
+                </button>
+              )}
               {health?.auth_mode === "api_key" && (
                 <button
                   className="btn btn-ghost"
@@ -450,6 +549,12 @@ function Console() {
               )}
             </div>
           </header>
+
+          <SignIn
+            open={signInOpen}
+            onClose={() => setSignInOpen(false)}
+            onSignedIn={onSignedIn}
+          />
 
           {keyDialogOpen && (
             <div
@@ -559,8 +664,17 @@ function Console() {
               are fictional.
             </span>
             <span>
-              Reloading starts a fresh conversation · Refresh only syncs tabs ·
-              New conversation clears it.
+              {health?.persistence === "ephemeral" ? (
+                <>
+                  This public demo may forget earlier requests when the service restarts ·
+                  Reloading starts a fresh conversation.
+                </>
+              ) : (
+                <>
+                  Reloading starts a fresh conversation · Refresh only syncs tabs ·
+                  New conversation clears it.
+                </>
+              )}
             </span>
           </footer>
         </div>

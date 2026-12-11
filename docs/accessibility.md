@@ -50,7 +50,14 @@ proxy, not a human listening test.
      selected value and whether the list expanded.
 7. Switch theme (light/dark) and repeat steps 3–6 once; contrast is audited,
    but focus visibility and announcements can differ.
-8. Resize to a phone width (or use responsive mode at 390 px). The icon-only
+8. Open **Sign in** in the header (it is optional; the demo works as a guest):
+   - The dialog must be announced by its title, and focus must move into it.
+   - Each field must announce its label and hint ("8 characters or more").
+   - `Escape` closes it and returns focus to **Sign in**; `Tab` from the last
+     control must wrap inside the dialog rather than reaching the page behind.
+   - **Continue as guest** closes it without an error, and the console still
+     sends requests afterwards.
+9. Resize to a phone width (or use responsive mode at 390 px). The icon-only
    navigation must still announce the full tab name, and no control may become
    unreachable by keyboard.
 
@@ -88,7 +95,9 @@ fixed at the source rather than patched with an `aria-label`.
 
 - Animations respect `prefers-reduced-motion`, but the panel fade is not
   suppressed in every browser's forced-colors mode.
-- The console has no authentication; the screen-reader pass does not cover
-  sign-in or key management because those screens do not exist.
+- Sign-in is optional, so the pass checks the dialog's announcements (step 8)
+  but not a full account-recovery flow: there is no password reset yet.
+- The shared-key **Key** dialog is only shown on a deployment that sets
+  `API_KEY`/`API_KEYS`; it is not part of the public demo pass.
 - A virtual screen reader and automated checks cannot detect confusing but
   technically valid announcements. Only the manual passes above can.

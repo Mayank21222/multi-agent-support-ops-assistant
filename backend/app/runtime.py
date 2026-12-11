@@ -16,8 +16,9 @@ from uuid import uuid4
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
+from .accounts import SessionSigner, hash_password, normalize_email, verify_password
 from .config import Settings, get_settings
-from .db import Database
+from .db import AccountExistsError, Database
 from .graph.build import build_graph
 from .graph.nodes import GraphDeps
 from .graph.state import initial_state
@@ -72,12 +73,21 @@ class RuntimeWorkflowError(Exception):
     pass
 
 
+class InvalidCredentials(Exception):
+    """Wrong email/password; the API answers 401 without saying which."""
+    pass
+
+
 # Used only when the operator has not configured a shared secret. A random
 # per-process value means tokens still work for this instance (the common
 # cold-start retry) but cannot be forged from the public source. A deployment
 # with more than one long-lived process should set APPROVAL_TOKEN_SECRET so
 # tokens survive a restart and verify across workers.
 _PROCESS_APPROVAL_SECRET = secrets.token_urlsafe(48)
+# Same fallback idea for account sessions: per-process signing keeps a warm
+# instance usable without shipping a secret in source, but a restart signs
+# everyone out. Set ACCOUNT_SECRET in a real deployment.
+_PROCESS_ACCOUNT_SECRET = secrets.token_urlsafe(48)
 
 
 class Runtime:
@@ -101,6 +111,13 @@ class Runtime:
             self.db.on_approval_created = self._mirror_shared_approval
             self.db.on_approval_decided = self.shared.mark_decided
         self.memory = MemoryService(self.db, self.settings)
+        # Sessions are stateless: the token carries the account id and the API
+        # re-reads the row, so a role change or deletion applies immediately.
+        self.sessions = SessionSigner(
+            (self.settings.account_secret or self.settings.approval_token_secret or "").strip()
+            or _PROCESS_ACCOUNT_SECRET,
+            ttl_seconds=max(1, self.settings.account_session_hours) * 3600,
+        )
 
         selected = provider or build_provider(self.settings)
         # Any model-backed provider gets a deterministic safety net at runtime,
@@ -654,7 +671,6 @@ class Runtime:
             data.update(
                 {
                     "route": state.get("route", data["route"]),
-                    "final_response": state.get("final_response", data["final_response"]),
                     "clarification_question": state.get(
                         "clarification_question", data["clarification_question"]
                     ),
@@ -662,6 +678,13 @@ class Runtime:
                     "provider": state.get("provider", data["provider"]),
                 }
             )
+            # An approval replayed on a fresh instance writes the answer to the
+            # task row but can leave the old paused checkpoint behind. Only a
+            # non-empty state reply may replace the recorded one, otherwise a
+            # recovered request would render as completed with a blank answer.
+            state_response = state.get("final_response")
+            if isinstance(state_response, str) and state_response.strip():
+                data["final_response"] = state_response
             last = (state.get("worker_results") or [None])[-1]
             if last:
                 data["worker"] = last.get("worker", data["worker"])
@@ -1521,7 +1544,113 @@ class Runtime:
         return providers
 
     def auth_mode(self) -> str:
-        return "api_key" if (self.settings.api_key or self.settings.api_keys) else "demo"
+        if self.settings.api_key or self.settings.api_keys:
+            return "api_key"
+        return "accounts" if self.db.count_accounts() else "demo"
+
+    # -------------------------------------------------------------- accounts
+    def account_profiles(self) -> list[dict[str, Any]]:
+        """The synthetic customers a new account may claim.
+
+        Only the four fictional profiles are offered, so a signed-in person sees
+        a real invoice history instead of an empty account.
+        """
+        claimed = self.db.claimed_customers()
+        profiles = []
+        for customer_id, customer in self.toolbox.customers.items():
+            profiles.append(
+                {
+                    "customer_id": customer_id,
+                    "name": str(customer.get("name") or customer_id),
+                    "plan": str(customer.get("plan") or ""),
+                    "available": customer_id not in claimed,
+                }
+            )
+        return sorted(profiles, key=lambda item: item["customer_id"])
+
+    @staticmethod
+    def _public_account(record: dict[str, Any]) -> dict[str, Any]:
+        """Never return the stored hash to a caller."""
+        return {
+            "user_id": record.get("user_id"),
+            "email": record.get("email"),
+            "display_name": record.get("display_name"),
+            "customer_id": record.get("customer_id"),
+            "role": record.get("role", "admin"),
+            "created_at": record.get("created_at"),
+            "last_login_at": record.get("last_login_at"),
+        }
+
+    def _issue_session(self, record: dict[str, Any]) -> tuple[dict[str, Any], str, int]:
+        token, expires = self.sessions.issue(
+            user_id=str(record["user_id"]), role=str(record.get("role") or "admin")
+        )
+        return self._public_account(record), token, expires
+
+    def sign_up(
+        self,
+        *,
+        email: str,
+        password: str,
+        display_name: str,
+        customer_id: str,
+        now: str | None = None,
+    ) -> tuple[dict[str, Any], str, int]:
+        if not self.settings.accounts_enabled:
+            raise ConflictError("Accounts are turned off on this deployment.")
+        email = normalize_email(email)
+        customer = self.toolbox.customers.get(customer_id)
+        if customer is None:
+            raise NotFoundError("That sample customer does not exist.")
+        if customer_id in self.db.claimed_customers():
+            raise ConflictError(
+                "That sample customer is already linked to an account. Pick another one."
+            )
+        if self.db.get_account_by_email(email) is not None:
+            raise ConflictError("An account with that email already exists.")
+        try:
+            record = self.db.create_account(
+                user_id=stable_id("acct", email),
+                email=email,
+                display_name=display_name.strip() or email.split("@")[0],
+                password_hash=hash_password(password),
+                customer_id=customer_id,
+                role="admin",
+                now=now,
+            )
+        except AccountExistsError as exc:
+            # A racing sign-up can still lose the unique constraint.
+            raise ConflictError(exc.message) from exc
+        return self._issue_session(record)
+
+    def sign_in(
+        self, *, email: str, password: str, now: str | None = None
+    ) -> tuple[dict[str, Any], str, int]:
+        if not self.settings.accounts_enabled:
+            raise ConflictError("Accounts are turned off on this deployment.")
+        record = self.db.get_account_by_email(normalize_email(email))
+        # Verify against a dummy digest when the email is unknown so a wrong
+        # email and a wrong password take the same time to answer.
+        stored = record["password_hash"] if record else hash_password("placeholder-value")
+        if not verify_password(password, stored) or record is None:
+            raise InvalidCredentials("Email or password is not correct.")
+        self.db.touch_account_login(str(record["user_id"]), now=now)
+        record = self.db.get_account(str(record["user_id"])) or record
+        return self._issue_session(record)
+
+    def account_from_token(self, token: str) -> dict[str, Any] | None:
+        """Resolve a bearer token to the current account row, or ``None``."""
+        payload = self.sessions.verify(token or "")
+        if payload is None:
+            return None
+        record = self.db.get_account(str(payload.get("sub") or ""))
+        return self._public_account(record) if record else None
+
+    def persistence_mode(self) -> str:
+        """How long a saved request survives, in plain terms for the console."""
+        if self.shared is not None:
+            return "shared"
+        return "ephemeral" if self.settings.serverless else "local"
 
     def provider_usage(self) -> dict[str, int]:
         getter = getattr(self.provider, "usage", None)
@@ -1575,6 +1704,8 @@ class Runtime:
             "memory_facts": memory_facts,
             "serverless": self.settings.serverless,
             "shared_store": self.shared is not None,
+            "persistence": self.persistence_mode(),
+            "accounts": self.db.count_accounts(),
             "eval_providers": self.available_eval_providers(),
             "auth_mode": self.auth_mode(),
         }

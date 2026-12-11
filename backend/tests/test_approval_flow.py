@@ -180,6 +180,60 @@ def test_approval_token_rebuilds_lost_serverless_instance(tmp_path):
         second.close()
 
 
+def test_replay_keeps_the_reply_when_an_old_checkpoint_survives(tmp_path):
+    """A recovered decision must not show a completed request with no answer.
+
+    With a shared checkpointer the paused state outlives the instance, so the
+    replay writes the reply to the task row while the checkpoint still says
+    "paused with no final response". The recorded reply has to win.
+    """
+    import shutil
+
+    from app.config import Settings
+    from app.runtime import Runtime
+
+    first = Runtime(
+        Settings(
+            database_path=str(tmp_path / "first" / "db.sqlite"),
+            checkpoint_path=str(tmp_path / "first" / "cp.sqlite"),
+            llm_provider="rulebased",
+            queue_start_worker=False,
+        ),
+        start_worker=False,
+    )
+    try:
+        view = first.run_task(user_id="cust_001", message=HIGH)
+        token = view.approval.resume_token
+        assert token
+    finally:
+        first.close()
+
+    # Fresh database, but the paused checkpoint is carried over.
+    (tmp_path / "second").mkdir()
+    for source in (tmp_path / "first").glob("cp.sqlite*"):
+        shutil.copy(source, tmp_path / "second" / source.name)
+
+    second = Runtime(
+        Settings(
+            database_path=str(tmp_path / "second" / "db.sqlite"),
+            checkpoint_path=str(tmp_path / "second" / "cp.sqlite"),
+            llm_provider="rulebased",
+            queue_start_worker=False,
+        ),
+        start_worker=False,
+    )
+    try:
+        resumed = second.replay_approval(token, approve=True, decided_by="pytest")
+        assert resumed.status.value == "completed"
+        assert resumed.final_response.strip(), "a completed replay must keep its reply"
+        assert "₹500.00" in resumed.final_response
+        # The same answer is served when the console re-reads the task.
+        reread = second.get_task(view.task_id)
+        assert reread.final_response == resumed.final_response
+    finally:
+        second.close()
+
+
 def test_tampered_approval_token_is_rejected(runtime):
     view = runtime.run_task(user_id="cust_001", message=HIGH)
     token = view.approval.resume_token

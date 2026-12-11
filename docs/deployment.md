@@ -74,8 +74,14 @@ vercel link                            # once, to your account
 vercel env add LLM_PROVIDER production # auto
 vercel env add GEMINI_MODEL production # gemini-2.5-flash
 vercel env add GEMINI_API_KEY production
+vercel env add ACCOUNT_SECRET production    # long random value; keeps sign-ins valid
 vercel --prod
 ```
+
+`ACCOUNT_SECRET` signs in-app account sessions. Without it the API generates a
+per-process secret, so every cold start signs everyone out (annoying, never
+unsafe). Generate one with `python -c "import secrets;print(secrets.token_urlsafe(48))"`.
+It is a signing secret, not an account or a paid key.
 
 Then check:
 
@@ -100,6 +106,11 @@ curl https://<your-app>.vercel.app/api/health
   are per-instance.
 - Rebuilds and cold starts are a few seconds slower while Python dependencies
   load.
+
+`/health` reports `"persistence": "ephemeral"` on Vercel while no shared
+database is configured, `"shared"` once `SHARED_DATABASE_URL` is set, and
+`"local"` on a machine with a writable disk. The console footer uses the same
+value to warn that the public demo may forget earlier requests.
 
 ### Sharing state across instances
 
@@ -248,10 +259,36 @@ deletion, `/metrics`, `/admin/*`, and `/evaluate` require `admin`. CORS
 preflight requests are exempt because they never carry the key.
 
 This is a shared-key scheme, not a user identity system: any holder of a
-reviewer key can decide any approval. Put the console behind real auth before
-using it with non-synthetic data. The rate limiter is shared through SQLite
+reviewer key can decide any approval. The rate limiter is shared through SQLite
 across local worker processes and through the shared ledger across instances;
 serverless instances with separate files still need an edge limit.
 
-Leave all keys empty for the public demo. The console then shows a banner
-saying identity headers scope data but do not authenticate anyone.
+Leave all keys empty for the public demo.
+
+## 8. In-app accounts (sign-in without a provider)
+
+Accounts are on by default and need no external identity service: the console's
+**Sign in** control creates an email + password account, the API stores only a
+salted scrypt hash, and a signed token (valid for `ACCOUNT_SESSION_HOURS`, 12 by
+default) carries the session. Set `ACCOUNT_SECRET` so tokens survive a restart
+too. `ACCOUNTS_ENABLED=false` removes the feature.
+
+Each account claims one synthetic customer profile, and the profiles are
+single-claim: after `cust_001` is linked to an account, a second sign-up cannot
+choose it. When it is signed in, the account:
+
+- can only create requests for its own customer (any other `user_id` is 403);
+- sees only its own tasks and approvals, even if it sends `X-User-Id`;
+- cannot open another customer's task by id (404, not 403, so ids do not leak);
+- gets its role from the account row, not from a shared API key.
+
+The guest demo stays open so a reviewer can evaluate the workflow without an
+account. That is a deliberate trade-off for a public demo, not an auth system
+for real customer data: guest mode is unauthenticated, and anyone can claim one
+of the four sample customers. Use the API-key mode (section 7) with real accounts
+in front of the console for anything beyond synthetic data.
+
+```bash
+vercel env add ACCOUNT_SECRET production
+vercel env add ACCOUNT_SESSION_HOURS production   # optional, 12
+```

@@ -24,9 +24,35 @@ export interface Health {
   memory_facts?: number;
   serverless: boolean;
   shared_store?: boolean;
+  /** local | shared | ephemeral: how long a saved request survives. */
+  persistence?: "local" | "shared" | "ephemeral";
+  accounts?: number;
   eval_providers: string[];
-  auth_mode?: "demo" | "api_key";
+  auth_mode?: "demo" | "api_key" | "accounts";
   version: string;
+}
+
+export interface Account {
+  user_id: string;
+  email: string;
+  display_name: string;
+  customer_id: string;
+  role: string;
+  created_at?: string | null;
+  last_login_at?: string | null;
+}
+
+export interface Session {
+  account: Account;
+  token: string;
+  expires_at: number;
+}
+
+export interface ProfileOption {
+  customer_id: string;
+  name: string;
+  plan: string;
+  available: boolean;
 }
 
 export interface Approval {

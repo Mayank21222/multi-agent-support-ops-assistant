@@ -196,6 +196,11 @@ policy or contact details.
   decision and admin routes, plus per-client rate limits and request-size limits.
   With no key configured the app runs in demo mode: identity headers scope data
   but do not authenticate anyone, and the console says so.
+- Optional in-app accounts, with no external identity provider: email + password
+  (salted scrypt hash, constant-time check), signed and expiring session tokens,
+  and one claimable synthetic customer per account. A signed-in account can only
+  create, read and decide its own customer's requests, and its role comes from
+  the account row. The guest demo stays available for reviewers.
 - Idempotent task creation via `Idempotency-Key` or `thread_id`, paginated task /
   approval / job listing, and `/admin/reconcile` to expire stale approvals and
   recover orphaned job leases.
@@ -221,7 +226,7 @@ policy or contact details.
 - Optional ChromaDB memory adapter (disabled by default).
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 139 pytest tests (119 passed, 20 skipped without a shared database) covering
+- 150 pytest tests (130 passed, 20 skipped without a shared database) covering
   approval safety and expiry, approval/refund concurrency, cross-instance task
   reads, memory isolation and pruning, queue leases and semantics, routing,
   guardrails, tools, API contracts, shared rate limiting, API-key roles, Gemini
@@ -335,7 +340,7 @@ not just the last completed one.
 .venv/bin/python -m pytest
 ```
 
-Expected: `119 passed, 20 skipped` without a shared database. Set
+Expected: `130 passed, 20 skipped` without a shared database. Set
 `TEST_SHARED_DATABASE_URL` to a Postgres URL to run the 18 shared integration
 tests that otherwise skip (runtime and HTTP). The suite uses temporary databases
 and does not touch
@@ -462,6 +467,9 @@ All settings are environment variables (see `backend/.env.example`).
 | `API_KEY` | empty | Admin key; empty leaves the demo unauthenticated. |
 | `API_KEYS` | empty | `key` (admin) or `key:reviewer` / `key:operator`, comma-separated. |
 | `APPROVAL_TOKEN_SECRET` | empty | Signs the short-lived recovery token that lets a fresh serverless instance rebuild a paused approval. Falls back to the API key, then a persisted random value. |
+| `ACCOUNTS_ENABLED` | `true` | Offer in-app email/password accounts and the **Sign in** control. |
+| `ACCOUNT_SECRET` | empty | Signs account session tokens. Without it a per-process secret is used, so a restart signs everyone out. |
+| `ACCOUNT_SESSION_HOURS` | `12` | Session lifetime before the console asks for the password again. |
 | `ALLOW_IDENTITY_HEADERS` | `true` | Honour `X-User-Id` for scoping in demo mode. |
 | `RATE_LIMIT_PER_MINUTE` | `180` | Per-client limit (`0` disables); shared across local worker processes through SQLite, or through the shared ledger when configured. |
 | `MAX_REQUEST_BYTES` | `1000000` | Reject oversized request bodies. |
@@ -504,13 +512,23 @@ run.
 | `GET` | `/admin/audit` | Recent audit-log entries. Requires `admin`. |
 | `DELETE` | `/admin/users/{user_id}/data` | Purge a user's tasks, memory, approvals and refunds. Requires `admin`. |
 | `POST` | `/evaluate` | Run the fixed task suite and write reports. Requires `admin`. |
-| `GET` | `/health` | Provider, DB, checkpointer, queue, auth mode, serverless and shared-ledger status. |
+| `GET` | `/health` | Provider, DB, checkpointer, queue, auth mode, persistence mode, account count, serverless and shared-ledger status. |
+| `GET` | `/auth/profiles` | The four sample customers and whether each is already claimed. |
+| `POST` | `/auth/signup` | Create an account for one unclaimed sample customer; returns a session token. |
+| `POST` | `/auth/login` | Exchange email + password for a session token. |
+| `GET` | `/auth/me` | The account behind the bearer token. |
 
 When `API_KEY` / `API_KEYS` is set, every route except `/health` and the docs
 requires `X-API-Key`. Without a key the app runs in demo mode and
 `X-User-Id` scopes customer data (task reads and writes, approval lists and
-saved memory); it is not authentication. See
-[`docs/deployment.md`](docs/deployment.md#7-optional-api-key-auth-with-roles).
+saved memory); it is not authentication.
+
+`Authorization: Bearer <token>` from `/auth/login` is optional and independent of
+the shared key: a valid token pins the request to the account's own customer and
+its role, and an invalid one is rejected with `401` instead of silently falling
+back to guest mode. See
+[`docs/deployment.md`](docs/deployment.md#7-optional-api-key-auth-with-roles) and
+[section 8](docs/deployment.md#8-in-app-accounts-sign-in-without-a-provider).
 
 ### Example: high-value refund pauses
 
@@ -774,20 +792,25 @@ No metric here is extrapolated, invented, or copied from a marketing claim.
   system then falls back or fails safely rather than pretending.
 - The technical worker retrieves fixed KB articles by keyword; it does not
   browse or call a real support platform.
-- Optional API-key auth is built in (`API_KEY` / `API_KEYS=key:role`, sent as
-  `X-API-Key`) with `admin`, `reviewer` and `operator` route guards. It is still
-  a shared-key model: keys are not per user and there is no login/session or key
-  rotation UI. Segregation of duties is enforced: a requester cannot approve or
-  reject their own approval (names are compared after removing case, spaces and
-  punctuation), and every decision is written to an audit log. Because the
-  reviewer name is still caller-supplied, a determined shared-key holder can
-  type another name; per-user identity is the real fix.
-- The React console has no authentication of its own. It deliberately ships
-  without a build-time key: anything in a static bundle is public. A public
-  deployment can keep the bundle key-free and let a reviewer paste a key into
-  the **Key** button; it is stored in sessionStorage for the current tab only.
-  Serve the console behind your own auth proxy before relying on it for real
-  data.
+- Two optional auth modes. `API_KEY` / `API_KEYS=key:role` (sent as `X-API-Key`)
+  is a shared-key scheme with `admin`, `reviewer` and `operator` route guards; it
+  has per-user sessions and no key rotation UI. In-app accounts are per-user:
+  email + password with a salted scrypt hash, a signed token, and one synthetic
+  customer per account. The account's role replaces the shared key's role, and
+  account-scoped reads, writes and decisions are limited to its own customer.
+  Guest mode is still open on the public demo by design, so a deployment with
+  real data should also put the console behind its own auth proxy. Segregation
+  of duties is enforced either way: a requester cannot approve or reject their
+  own approval (names are compared after removing case, spaces and punctuation),
+  and every decision is written to an audit log. Because the reviewer name is
+  caller-supplied, a shared-key holder can type another name; an account session
+  is the fix, and it is available now.
+- The React console ships without a build-time key: anything in a static bundle
+  is public. A locked deployment lets a reviewer paste a key into the **Key**
+  button (sessionStorage, current tab only). **Sign in** stores an account token
+  in localStorage so a refresh does not sign the reviewer out; **Sign out**
+  clears it. The API re-reads the account on every request, so deleting the
+  account ends its sessions immediately.
 - Rate limiting uses a fixed window. When `SHARED_DATABASE_URL` is configured
   the budget is shared through Postgres; otherwise a local SQLite table shares
   it across worker processes (`uvicorn --workers N`). Serverless instances with
