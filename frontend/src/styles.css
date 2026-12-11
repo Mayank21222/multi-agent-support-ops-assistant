@@ -3334,3 +3334,31 @@ code {
   color: var(--muted-2);
   font-variant-numeric: tabular-nums;
 }
+
+/* ------------------------------------------------- keep a copy of records */
+.activity-backup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  margin-top: 14px;
+  padding: 12px 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2, var(--surface));
+}
+
+.activity-backup strong {
+  font-size: 0.82rem;
+}
+
+.activity-backup p {
+  margin: 2px 0 0;
+  max-width: 46ch;
+  line-height: 1.45;
+}
+
+.activity-backup .inline-form {
+  margin: 0;
+}

@@ -395,6 +395,35 @@ async function run() {
     console.error("  FAIL filter menu keyboard path failed");
   }
 
+  // The save/restore row is new, so check it by name and by keyboard
+  // reachability instead of assuming the generic control scan covers it.
+  const backup = await evaluate(`(() => {
+    const row = document.querySelector('.activity-backup');
+    if (!row) return null;
+    const buttons = [...row.querySelectorAll('button')].map((button) => ({
+      name: (button.textContent || '').trim(),
+      focusable: button.tabIndex >= 0 && !button.disabled,
+    }));
+    const picker = row.querySelector('input[type=file]');
+    return {
+      buttons,
+      pickerLabel: picker ? (picker.getAttribute('aria-label') || '').trim() : '',
+      pickerTabStop: picker ? picker.tabIndex >= 0 : true,
+    };
+  })()`);
+  if (
+    backup &&
+    backup.buttons.length === 2 &&
+    backup.buttons.every((button) => button.name && button.focusable) &&
+    backup.pickerLabel &&
+    !backup.pickerTabStop
+  ) {
+    console.log("  ok  save and restore controls are named and keyboard reachable");
+  } else {
+    failures.push(`save/restore controls: ${JSON.stringify(backup)}`);
+    console.error(`  FAIL save/restore controls: ${JSON.stringify(backup)}`);
+  }
+
   const labels = await evaluate(
     "[...document.querySelectorAll('[role=tab]')].map((tab) => (tab.getAttribute('aria-label') || tab.textContent).trim())",
   );

@@ -68,6 +68,7 @@ export default function Activity({
   refreshSignal = 0,
   knownTasks = [],
   onOpenTask,
+  onRestored,
 }: {
   /** Re-fetch when the tab becomes visible; the panel itself stays mounted. */
   active?: boolean;
@@ -76,6 +77,8 @@ export default function Activity({
   /** Requests this browser already knows about, so a partial read can't hide them. */
   knownTasks?: TaskView[];
   onOpenTask?: (task: TaskView) => void;
+  /** Called after a restore so every panel can re-read the saved rows. */
+  onRestored?: () => void;
 }) {
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const knownRef = useRef<TaskView[]>(knownTasks);
@@ -89,6 +92,11 @@ export default function Activity({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [opening, setOpening] = useState<string | null>(null);
+  // A saved file is the honest way to keep records across a restart: the
+  // serverless demo may forget them, but the reviewer's own copy does not.
+  const [backupBusy, setBackupBusy] = useState<"save" | "restore" | null>(null);
+  const [backupNote, setBackupNote] = useState<string | null>(null);
+  const restoreInput = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -191,6 +199,63 @@ export default function Activity({
       return parts.some((part) => (part ?? "").toString().toLowerCase().includes(needle));
     });
   }, [feed, kind, query]);
+
+  async function saveCopy() {
+    setBackupBusy("save");
+    setBackupNote(null);
+    try {
+      const snapshot = await api<Record<string, unknown>>("/admin/export");
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `support-records-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setBackupNote("Saved. Keep the file to load these records again after the demo restarts.");
+    } catch (err) {
+      setBackupNote((err as Error).message);
+    } finally {
+      setBackupBusy(null);
+    }
+  }
+
+  async function restoreCopy(file: File) {
+    setBackupBusy("restore");
+    setBackupNote(null);
+    try {
+      const text = await file.text();
+      let snapshot: Record<string, unknown>;
+      try {
+        snapshot = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        throw new Error("That file is not a saved copy. Choose the file you downloaded here.");
+      }
+      if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+        throw new Error("That file is not a saved copy. Choose the file you downloaded here.");
+      }
+      const result = await api<{ restored?: number }>("/admin/restore", {
+        method: "POST",
+        body: JSON.stringify({ snapshot }),
+      });
+      setBackupNote(
+        `Restored ${result.restored ?? 0} saved ${result.restored === 1 ? "record" : "records"}.`,
+      );
+      // Restored rows are "earlier" records, so show them instead of leaving
+      // the reviewer staring at an unchanged list.
+      setIncludeEarlier(true);
+      onRestored?.();
+    } catch (err) {
+      setBackupNote((err as Error).message);
+    } finally {
+      setBackupBusy(null);
+      if (restoreInput.current) restoreInput.current.value = "";
+    }
+  }
 
   async function open(item: FeedItem) {
     if (!onOpenTask) return;
@@ -346,6 +411,57 @@ export default function Activity({
           ? "Totals cover this conversation and the earlier saved requests you chose to show."
           : "Totals cover the requests and approvals in this conversation."}
       </p>
+
+      <div className="activity-backup">
+        <div>
+          <strong>Keep these records</strong>
+          <p className="muted small">
+            Save a file to your computer, then load it again if the hosted demo forgets its
+            records. Only the fictional demo records are included.
+          </p>
+        </div>
+        <div className="inline-form">
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void saveCopy()}
+            disabled={backupBusy !== null}
+            title="Download a file with the saved requests and decisions"
+          >
+            {backupBusy === "save" ? <Spinner /> : null}
+            Save a copy
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => restoreInput.current?.click()}
+            disabled={backupBusy !== null}
+            title="Load a file you saved earlier"
+          >
+            {backupBusy === "restore" ? <Spinner /> : null}
+            Restore a copy
+          </button>
+          {/* The visible button opens this picker, so it must not become a
+              second, invisible stop in the Tab order. */}
+          <input
+            ref={restoreInput}
+            type="file"
+            accept="application/json,.json"
+            className="sr-only"
+            tabIndex={-1}
+            aria-label="Choose a saved copy of the records to restore"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void restoreCopy(file);
+            }}
+          />
+        </div>
+        {backupNote && (
+          <p className="muted small">
+            <span role="status">{backupNote}</span>
+          </p>
+        )}
+      </div>
     </Card>
   );
 }

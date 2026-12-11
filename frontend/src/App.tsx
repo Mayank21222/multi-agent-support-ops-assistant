@@ -372,6 +372,10 @@ function Console() {
             active={active}
             refreshSignal={refreshSignal}
             knownTasks={thread}
+            onRestored={() => {
+              setRefreshSignal((current) => current + 1);
+              void refresh();
+            }}
             onOpenTask={(next) => {
               focusTask(next);
               // The request tab reuses the shared context bar, so carry the

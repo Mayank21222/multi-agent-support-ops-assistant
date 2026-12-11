@@ -206,7 +206,9 @@ policy or contact details.
   plain-language **What happened** history. Activity is one timeline of the
   requests and approval decisions in this conversation, with totals at the top;
   any row opens that request. Earlier saved requests stay hidden until the
-  reviewer chooses **Show earlier requests**. One global Refresh syncs every tab
+  reviewer chooses **Show earlier requests**, and **Save a copy** / **Restore a
+  copy** download or reload the fictional records as a JSON file, so a reviewer
+  can keep a session across a demo restart without a database. One global Refresh syncs every tab
   and never clears the conversation. A browser reload starts a new conversation,
   and **New conversation** clears the conversation and activity on screen
   without deleting server records. Pending approvals show their deadline, and a

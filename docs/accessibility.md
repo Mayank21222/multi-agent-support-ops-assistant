@@ -48,6 +48,9 @@ proxy, not a human listening test.
 6. Open **Activity**:
    - Each row must announce its status and time; the filter must announce the
      selected value and whether the list expanded.
+   - At the bottom, **Save a copy** and **Restore a copy** must each announce
+     their purpose, and Tab must not stop on the hidden file picker (the visible
+     **Restore a copy** button opens it).
 7. Switch theme (light/dark) and repeat steps 3–6 once; contrast is audited,
    but focus visibility and announcements can differ.
 8. Resize to a phone width (or use responsive mode at 390 px). The icon-only

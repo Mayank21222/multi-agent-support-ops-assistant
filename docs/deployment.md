@@ -108,6 +108,12 @@ warning, so a reviewer is never surprised by an earlier request disappearing.
 That is the whole mitigation available without an external database: a
 serverless function cannot make its own `/tmp` durable.
 
+The console also has **Save a copy** and **Restore a copy** in **Activity**. They
+download the fictional records as a JSON file and load them back through the
+existing `/admin/export` and `/admin/restore` routes, so a reviewer can keep a
+session across a restart even with no database configured. This is a manual
+backup, not server-side durability.
+
 ### Sharing state across instances
 
 Set `SHARED_DATABASE_URL` to a PostgreSQL URL (Neon, Supabase, RDS, or a local

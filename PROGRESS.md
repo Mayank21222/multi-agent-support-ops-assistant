@@ -1114,3 +1114,24 @@ actually mislead a reviewer.
   `/tmp`.
 - Verified: pytest, ruff, `npm run build` (tsc + vite), smoke, workflow and
   accessibility suites, plus the cold-start replay above.
+
+## 2026-12-11 — Milestone 39: keep a copy of the records
+
+The hosted demo can still forget its own storage, so the console now gives a
+reviewer a way to keep the records themselves.
+
+- **Save a copy / Restore a copy in Activity.** Save downloads the fictional
+  records as a JSON file through the existing `/admin/export`; Restore reads a
+  file, posts it to `/admin/restore`, flips the list to "Show earlier requests",
+  and triggers a global refresh so the restored rows appear immediately. Errors
+  are plain sentences ("That file is not a saved copy").
+- **Proved the recovery loop.** Created a completed refund, exported, deleted
+  the SQLite files to simulate a cold start (the list went to 0), restored the
+  file, and the task came back as completed with its reply intact. This is a
+  manual backup, not server-side durability, and the docs say so.
+- **Accessibility.** The hidden file picker is removed from the Tab order (the
+  visible button opens it), and `a11y.mjs` now asserts the two controls are
+  named and keyboard reachable. Axe still reports no WCAG A/AA violations in
+  either theme, and the smoke suite still passes.
+- Verified: `npm run build` (tsc + vite), smoke, a11y (8 scans + 5 keyboard
+  checks), and the export/wipe/restore run above.
