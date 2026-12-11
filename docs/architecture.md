@@ -302,7 +302,10 @@ cannot execute a refund.
    the task is waiting; `memory_update` persists fact candidates, then the graph
    ends.
 7. `Runtime` projects the checkpoint onto the task row and returns `TaskView`
-   (status, route, worker, execution log, worker results, approval, memory used).
+   (status, route, worker, execution log, worker results, approval, memory used,
+   conversation). `conversation` keeps each user and assistant turn, including
+   a clarification question, so the console can render the exchange instead of
+   overwriting the original request with the answer.
 
 ### Deployment topologies
 
@@ -474,6 +477,10 @@ records remain.
 6. Activity is conversation-scoped by default. **Show earlier requests** opts
 into `GET /tasks`, merging saved rows behind the local copies; a row that the
 server no longer holds shows a plain-language explanation instead of an error.
+7. The transcript renders `TaskView.conversation` turn by turn. A clarification
+question becomes its own assistant bubble once answered, and the latest
+assistant turn stays in the request card. Older snapshots without a
+`conversation` fall back to the single request bubble.
 
 ### Scroll and announcement rules
 

@@ -26,8 +26,10 @@ from ..memory import MemoryService
 from ..observability import get_logger, log_event
 from ..provider import (
     BillingContext,
+    GENERAL_RE,
     LLMProvider,
     MEMORY_QUERY_TERMS,
+    OUT_OF_SCOPE_TERMS,
     REMEMBER_TERMS,
     RoutingContext,
     RuleBasedProvider,
@@ -176,6 +178,65 @@ def _extract_preference_facts(request: str) -> list[FactCandidate]:
     return facts[:3]
 
 
+OUT_OF_SCOPE_REPLY = (
+    "I can help with billing questions (invoices, charges, refunds) and technical "
+    "troubleshooting. That request is outside this assistant's scope, so I won't "
+    "pretend to complete it."
+)
+
+
+def _compose_general_answer(request: str) -> str:
+    """Answer ordinary questions without inventing policies or contact details."""
+    lower = request.lower()
+    if any(term in lower for term in ("support hours", "opening hours", "business hours")):
+        return (
+            "I don't have verified support hours for this demo, so I won't guess. "
+            "I can help with invoices, charges and refunds, or troubleshoot a technical "
+            "problem. For account-specific hours, please use the contact details in your plan."
+        )
+    if any(
+        term in lower
+        for term in (
+            "human",
+            "real person",
+            "talk to",
+            "speak to",
+            "contact",
+            "phone",
+            "email",
+        )
+    ):
+        return (
+            "A person reviews refunds above ₹100 before any money is sent. For other "
+            "account questions I don't have verified contact details here, so please use "
+            "the support contact in your plan. I can also help with an invoice, a refund "
+            "or a technical problem."
+        )
+    if any(term in lower for term in ("account", "plan", "subscription")):
+        return (
+            "I can't make account or plan changes here. I can help with invoices, charges "
+            "and refunds, or troubleshoot a technical problem. For account changes, please "
+            "use the contact details in your plan."
+        )
+    if any(term in lower for term in ("thanks", "thank you")):
+        return (
+            "You're welcome. If anything else comes up, send the invoice number or the "
+            "exact error and I'll take a look."
+        )
+    if any(
+        term in lower
+        for term in ("hello", "hi", "hey", "good morning", "good afternoon", "good evening")
+    ):
+        return (
+            "Hello. I can help with invoices, charges and refunds, or troubleshoot a "
+            "technical problem. Tell me the invoice number or the exact error you see."
+        )
+    return (
+        "I can help with invoices, charges and refunds, or troubleshoot technical problems "
+        "with the app. Tell me the invoice number or the exact error, and what you were doing."
+    )
+
+
 def _compose_memory_answer(facts: list[MemoryFact], request: str) -> str:
     if not facts:
         return (
@@ -235,10 +296,13 @@ def validate_input_node(state: WorkflowState, deps: GraphDeps) -> Command:
         TaskStatus.WAITING_FOR_APPROVAL.value,
     }
     step = 1 if follow_up else _tick(state)
+    user_turn = state.get("display_request") or request
     base: dict[str, Any] = {
         "step_count": step,
         "updated_at": now,
-        "conversation": [{"role": "user", "content": mask_sensitive(request, 4000), "ts": now}],
+        "conversation": [
+            {"role": "user", "content": mask_sensitive(user_turn, 4000), "ts": now}
+        ],
     }
     if follow_up:
         base.update(
@@ -524,13 +588,15 @@ def supervisor_node(state: WorkflowState, deps: GraphDeps) -> Command:
                 "I can remember preferences, but I need a concrete key and value. "
                 "For example: “remember that I prefer email updates.”"
             )
+    elif any(term in request_lower for term in OUT_OF_SCOPE_TERMS):
+        kind = "out_of_scope"
+        direct = OUT_OF_SCOPE_REPLY
+    elif GENERAL_RE.search(state.get("request", "")):
+        kind = "general"
+        direct = _compose_general_answer(state.get("request", ""))
     else:
         kind = "out_of_scope"
-        direct = (
-            "I can help with billing questions (invoices, charges, refunds) and technical "
-            "troubleshooting. That request is outside this assistant's scope, so I won't "
-            "pretend to complete it."
-        )
+        direct = OUT_OF_SCOPE_REPLY
     return Command(
         goto="finalize",
         update={
@@ -1409,6 +1475,14 @@ def clarify_node(state: WorkflowState, deps: GraphDeps) -> dict[str, Any]:
         "clarification_question": question,
         "step_count": step,
         "updated_at": now,
+        "conversation": [
+            {
+                "role": "assistant",
+                "content": mask_sensitive(question, 4000),
+                "kind": "waiting_for_clarification",
+                "ts": now,
+            }
+        ],
         "execution_log": [
             _event(state, "clarify", "clarification_sent", step, question=question)
         ],
@@ -1478,6 +1552,7 @@ def finalize_node(state: WorkflowState, deps: GraphDeps) -> dict[str, Any]:
             {
                 "role": "assistant",
                 "content": mask_sensitive(response, 4000),
+                "kind": status.value,
                 "ts": now,
             }
         ],

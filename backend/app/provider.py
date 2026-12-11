@@ -89,6 +89,23 @@ OUT_OF_SCOPE_TERMS = (
     "song",
     "movie",
 )
+# Safe general-support questions. These get a direct, scope-honest answer rather
+# than a clarification loop; they never trigger a specialist or an action.
+GENERAL_RE = re.compile(
+    r"\b(?:"
+    r"support hours?|opening hours?|business hours?|"
+    r"contact (?:support|you|the team)|"
+    r"(?:phone|email) (?:number|address)|"
+    r"(?:speak|talk) (?:to|with) (?:a )?(?:human|person|agent|someone)|"
+    r"human|real person|"
+    r"what can you do|how can you help|what do you do|who are you|"
+    r"hello|hi|hey|good (?:morning|afternoon|evening)|"
+    r"thanks|thank you|"
+    r"account|plan|support|help"
+    r")\b",
+    re.I,
+)
+
 MEMORY_QUERY_TERMS = (
     "what do you remember",
     "what do you know about me",
@@ -278,6 +295,13 @@ class RuleBasedProvider:
                 reason="Request contains troubleshooting intent.",
                 confidence=0.9,
                 task_brief="Collect details and provide ordered troubleshooting steps.",
+            )
+        if GENERAL_RE.search(text):
+            return RoutingDecision(
+                action=RouteAction.RESPOND,
+                reason="General support question; answer it without inventing policy.",
+                confidence=0.8,
+                task_brief="Answer the general question within the documented scope.",
             )
         return RoutingDecision(
             action=RouteAction.CLARIFY,

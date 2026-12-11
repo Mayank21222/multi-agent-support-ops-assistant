@@ -2985,6 +2985,17 @@ code {
   box-shadow: var(--shadow-xs);
 }
 
+.chat-turn {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-xs);
+  margin-right: auto;
+}
+
+.chat-turn p {
+  white-space: pre-line;
+}
+
 .chat-who {
   font-size: 0.68rem;
   font-weight: 720;

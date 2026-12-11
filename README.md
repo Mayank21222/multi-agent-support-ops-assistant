@@ -169,8 +169,11 @@ The two domains need different tools and different failure rules. Billing needs
 customer/invoice lookups, refund preparation, and a human gate. Technical needs
 a knowledge-base lookup and ordered steps. A third "approval agent" would be
 theatre: approval is a graph transition plus server-side policy, not a
-conversation. A third "general" agent would duplicate the supervisor. Keeping
-the graph small makes routing accuracy, state, and failure modes testable.
+conversation. General questions (hours, contact, account changes, greetings)
+are answered by the supervisor itself with a scope-honest reply — it never
+invents a policy or a phone number, and it never pretends a change was made.
+Keeping the graph small makes routing accuracy, state, and failure modes
+testable.
 
 ---
 
@@ -178,8 +181,12 @@ the graph small makes routing accuracy, state, and failure modes testable.
 
 - LangGraph `StateGraph` supervisor with structured handoffs and SQLite
   checkpointing (`langgraph-checkpoint-sqlite`).
-- Two specialists: billing and technical.
+- Two specialists: billing and technical. General questions are answered
+directly by the supervisor within its documented scope, without inventing
+policy or contact details.
 - Human-in-the-loop refund approval via `interrupt()` / `Command(resume=...)`.
+- Clarification questions and answers are stored as separate conversation turns,
+  so the original request is never overwritten on screen or in the saved task.
 - Durable SQLite job queue: idempotency keys, attempts, exponential backoff,
   max attempts, dead-letter, history, requeue. Optional Celery/Redis adapter.
 - FastAPI endpoints for tasks, clarifications, approvals, memory, jobs, health,
@@ -214,7 +221,7 @@ the graph small makes routing accuracy, state, and failure modes testable.
 - Optional ChromaDB memory adapter (disabled by default).
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 138 pytest tests (118 passed, 20 skipped without a shared database) covering
+- 139 pytest tests (119 passed, 20 skipped without a shared database) covering
   approval safety and expiry, approval/refund concurrency, cross-instance task
   reads, memory isolation and pruning, queue leases and semantics, routing,
   guardrails, tools, API contracts, shared rate limiting, API-key roles, Gemini
@@ -328,16 +335,16 @@ not just the last completed one.
 .venv/bin/python -m pytest
 ```
 
-Expected: `118 passed, 20 skipped` without a shared database. Set
+Expected: `119 passed, 20 skipped` without a shared database. Set
 `TEST_SHARED_DATABASE_URL` to a Postgres URL to run the 18 shared integration
 tests that otherwise skip (runtime and HTTP). The suite uses temporary databases
 and does not touch
 `var/` or your real data. Gemini tests use an `httpx` mock transport, so no key
 or network access is required. `.github/workflows/ci.yml` runs the backend
 correctness lint (ruff `E9`/`F`), pytest, the console type-check/build, a real
-Chrome smoke test, the full workflow suite, and an axe-core accessibility scan
-on every push and pull request. Workflow screenshots are uploaded as an
-artifact for review.
+Chrome smoke test, the full workflow suite (including a stage-by-stage
+seven-step billing trace), and an axe-core accessibility scan on every push and
+pull request. Workflow screenshots are uploaded as an artifact for review.
 
 ### Browser smoke test
 
@@ -715,7 +722,7 @@ backend/
   data/
     synthetic/support_data.json
     evaluation/support_tasks.jsonl
-  tests/                138 pytest tests (118 passed, 20 skipped without Postgres)
+  tests/                139 pytest tests (119 passed, 20 skipped without Postgres)
   index.py              Vercel Python entry point (FastAPI as a service)
   Dockerfile            backend image
   requirements.txt      Python runtime dependencies (Vercel and Docker)

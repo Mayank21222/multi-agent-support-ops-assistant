@@ -77,6 +77,37 @@ def test_clarification_continue_endpoint(client):
     )
     assert resumed.status_code == 200
     assert resumed.json()["status"] == "completed"
+    # The question and answer are separate turns, not one overwritten request.
+    turns = resumed.json()["conversation"]
+    assert [turn["role"] for turn in turns] == [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+    ]
+    assert turns[0]["content"] == "It doesn't work, please fix it."
+    assert turns[2]["content"] == "The iPhone app crashes on the sync screen."
+    assert turns[1]["kind"] == "waiting_for_clarification"
+
+
+def test_general_question_is_answered_without_inventing_policy(client):
+    answered = client.post(
+        "/tasks",
+        json={"user_id": "cust_001", "message": "What are your support hours?"},
+    ).json()
+
+    assert answered["status"] == "completed"
+    assert answered["route"] == "respond"
+    assert "don't have verified support hours" in answered["final_response"]
+    assert answered["clarification_question"] is None
+
+    # "help" must not turn an unrelated request into a general-support answer.
+    unrelated = client.post(
+        "/tasks",
+        json={"user_id": "cust_001", "message": "Help me write a poem about the sea."},
+    ).json()
+    assert unrelated["status"] == "out_of_scope"
+    assert "outside this assistant's scope" in unrelated["final_response"]
 
 
 def test_continue_requires_matching_user(client):

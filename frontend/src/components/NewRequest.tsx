@@ -147,12 +147,50 @@ export default function NewRequest({
               </p>
             </div>
           ) : (
-            thread.map((item) => (
+            thread.map((item) => {
+              const turns = item.conversation ?? [];
+              // The latest assistant turn is rendered by the card below. Every
+              // earlier user turn and clarification stays visible as its own
+              // message instead of being collapsed into one request bubble.
+              const history =
+                turns.length > 0 && turns[turns.length - 1].role === "assistant"
+                  ? turns.slice(0, -1)
+                  : turns;
+              const showTurns = history.some((turn) => turn.role === "user");
+              return (
               <Fragment key={item.task_id}>
-                <div className="chat-bubble chat-user">
-                  <span className="chat-who">Customer</span>
-                  <p>{item.request}</p>
-                </div>
+                {showTurns ? (
+                  history.map((turn, index) => {
+                    if (turn.role === "user") {
+                      return (
+                        <div
+                          className="chat-bubble chat-user"
+                          key={`${item.task_id}-turn-${index}`}
+                        >
+                          <span className="chat-who">Customer</span>
+                          <p>{turn.content}</p>
+                        </div>
+                      );
+                    }
+                    if (turn.kind === "waiting_for_clarification") {
+                      return (
+                        <div
+                          className="chat-bubble chat-turn"
+                          key={`${item.task_id}-turn-${index}`}
+                        >
+                          <span className="chat-who">Assistant</span>
+                          <p>{turn.content}</p>
+                        </div>
+                      );
+                    }
+                    return null;
+                  })
+                ) : (
+                  <div className="chat-bubble chat-user">
+                    <span className="chat-who">Customer</span>
+                    <p>{item.request}</p>
+                  </div>
+                )}
                 <div
                   className={`chat-bubble chat-assistant${
                     highlightId === item.task_id ? " is-focused" : ""
@@ -172,7 +210,8 @@ export default function NewRequest({
                   <TaskCard task={item} onUpdate={onTask} />
                 </div>
               </Fragment>
-            ))
+              );
+            })
           )}
         </div>
 

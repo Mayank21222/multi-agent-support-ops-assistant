@@ -515,7 +515,9 @@ class Runtime:
             if len(combined) > self.settings.max_request_chars:
                 combined = answer
             try:
-                self.graph.invoke({"request": combined}, config)
+                self.graph.invoke(
+                    {"request": combined, "display_request": answer}, config
+                )
             except Exception as exc:  # noqa: BLE001
                 view = self._record_graph_failure(task.task_id, task.thread_id, exc)
                 self._remember_continuation(request, view)
@@ -674,6 +676,7 @@ class Runtime:
             execution_log=list((state or {}).get("execution_log", [])),
             approval=self._with_resume_token(approval) if approval else None,
             memory_used=list((state or {}).get("memory_used", [])),
+            conversation=list((state or {}).get("conversation", [])),
         )
 
     def get_task(self, task_id: str) -> TaskView:

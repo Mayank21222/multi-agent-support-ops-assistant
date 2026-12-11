@@ -240,6 +240,17 @@ async function threadCount() {
   return evaluate("document.querySelectorAll('.chat-bubble.chat-assistant').length");
 }
 
+async function api(path) {
+  return evaluate(
+    `fetch(${JSON.stringify(path)}).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })`,
+  );
+}
+
+async function newestTask() {
+  const list = await api("/api/tasks?limit=1");
+  return api(`/api/tasks/${list[0].task_id}`);
+}
+
 async function main() {
   const version = await waitForDevTools();
   ws = new WebSocket(version.webSocketDebuggerUrl);
@@ -512,6 +523,138 @@ async function main() {
   );
   check(overflow.doc <= overflow.inner, `no horizontal overflow at 390px (${overflow.doc})`);
   await shot("11-mobile-request.png");
+
+  // 14. The seven-step customer story, traced stage by stage on cust_004.
+  // This customer is untouched by the earlier flows, so balances stay stable.
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 1040,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await setCustomer("cust_004");
+  await sendAndWait(
+    "My order was delayed. Can I get a ₹500 refund for invoice INV-4001?",
+    "Needs approval",
+  );
+  const pendingStory = await newestTask();
+  check(pendingStory.route === "billing_worker", "1-2. supervisor routes the refund to billing");
+  check(pendingStory.worker === "billing", "3. the billing specialist handles it");
+  check(
+    pendingStory.approval?.status === "pending" && pendingStory.approval.amount_inr === 500,
+    "5. the ₹500 refund waits for a person",
+  );
+  const storyTools = pendingStory.execution_log
+    .filter((entry) => entry.event === "tool_call")
+    .map((entry) => entry.data?.tool);
+  check(
+    storyTools.includes("lookup_customer") && storyTools.includes("prepare_refund"),
+    `4. customer and policy were checked (${storyTools.join(", ")})`,
+  );
+  await clearToasts();
+  await shot("12-story-waiting.png");
+  await evaluate(`(() => {
+    const cards = [...document.querySelectorAll('.task-details')];
+    cards[cards.length - 1].open = true;
+  })()`);
+  await waitFor(
+    `(() => {
+      const cards = [...document.querySelectorAll('.task-details')];
+      return cards[cards.length - 1]?.innerText.includes("Found the customer's account");
+    })()`,
+    "4. the check is visible in plain language",
+  );
+  await shot("13-story-details.png");
+
+  await openTab("Approvals");
+  await waitFor("!!document.querySelector('.approval')", "5. the approval queue shows the request");
+  await clickText(".approval button", "Approve…");
+  await waitFor("!!document.querySelector('.approval .btn-approve')", "6. approval asks for confirmation");
+  await clickText(".approval button", "Confirm ₹500.00 refund");
+  let story = await api(`/api/tasks/${pendingStory.task_id}`);
+  for (let attempt = 0; attempt < 75 && story.status !== "completed"; attempt += 1) {
+    await pause(200);
+    story = await api(`/api/tasks/${pendingStory.task_id}`);
+  }
+  check(story.status === "completed", `6. the approved task completes (${story.status})`);
+  check(
+    /Confirmation number rfd_/.test(story.final_response),
+    "6. the refund executed once with a confirmation number",
+  );
+  await openTab("New request");
+  await waitFor(
+    "document.body.innerText.includes('Confirmation number rfd_')",
+    "7. the customer sees the final reply",
+  );
+  await clearToasts();
+  await shot("14-story-done.png");
+
+  // Step 7: the record survives a reload and is reachable from Activity.
+  const storyReload = new Promise((resolve) => {
+    const handler = (event) => {
+      if (JSON.parse(event.data).method === "Page.loadEventFired") {
+        ws.removeEventListener("message", handler);
+        resolve();
+      }
+    };
+    ws.addEventListener("message", handler);
+  });
+  await send("Page.reload", { ignoreCache: true });
+  await storyReload;
+  await waitFor("!!document.querySelector('.chat-composer textarea')", "7. reload renders the console");
+  await openTab("Activity");
+  await pause(400);
+  await evaluate("document.querySelector('.toolbar-toggle')?.click()");
+  await waitFor("document.querySelectorAll('.activity-item').length > 0", "7. Activity finds the saved request");
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('.activity-item')]
+      .find((item) => item.textContent.includes('INV-4001'));
+    if (row) row.click();
+  })()`);
+  await waitFor(
+    "document.body.innerText.includes('Confirmation number rfd_')",
+    "7. reopening the saved request restores the reply",
+  );
+  await clearToasts();
+  await shot("15-story-saved.png");
+
+  // 15. The prompt's exact delayed-order example: clarify, answer, approve.
+  await clickText(".head-actions button", "New conversation");
+  await waitFor("!!document.querySelector('.confirm-clear')", "new story conversation asks first");
+  await clickText(".confirm-clear button", "Clear and start");
+  await waitFor("!!document.querySelector('.chat-empty')", "story conversation clears");
+  await setCustomer("cust_004");
+  await sendAndWait("My order was delayed. Can I get a refund?", "Needs more info");
+  check(
+    (await evaluate("document.querySelectorAll('.chat-user').length")) === 1,
+    "the first customer message is one turn",
+  );
+  await clearToasts();
+  await shot("16-story-clarify.png");
+  await setValue("input[aria-label='Your answer']", "₹400 for invoice INV-4001", 0);
+  await clickText("button", "Continue");
+  await waitStatus("Needs approval");
+  check(
+    (await evaluate("document.querySelectorAll('.chat-user').length")) === 2,
+    "the answer appears as its own customer turn",
+  );
+  check(
+    (await evaluate("document.querySelectorAll('.chat-turn').length")) === 1,
+    "the clarification question stays visible as its own assistant turn",
+  );
+  await clickText(".task .btn-approve", "Approve…");
+  await waitFor("!!document.querySelector('.task .btn-approve')", "the follow-up asks for confirmation");
+  await clickText(".task .btn-approve", "Confirm ₹400.00 refund");
+  await waitStatus("Done");
+  check((await lastReply()).includes("Confirmation number rfd_"), "the clarified request completes");
+  const resumedStory = await newestTask();
+  check(
+    resumedStory.request.includes("My order was delayed") &&
+      resumedStory.request.includes("₹400 for invoice INV-4001"),
+    "the saved request keeps both the original ask and the answer",
+  );
+  await clearToasts();
+  await shot("17-story-clarified.png");
 
   check(pageErrors.length === 0, `no uncaught page errors (${pageErrors.join("; ") || "none"})`);
 }

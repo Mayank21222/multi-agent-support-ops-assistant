@@ -275,6 +275,10 @@ class TaskView(TaskRecord):
     execution_log: list[dict[str, Any]] = Field(default_factory=list)
     approval: ApprovalRecord | None = None
     memory_used: list[dict[str, Any]] = Field(default_factory=list)
+    # The user and assistant turns for this request, oldest first. A
+    # clarification answer becomes its own user turn instead of overwriting
+    # the original request on screen.
+    conversation: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class JobAttempt(BaseModel):

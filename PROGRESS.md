@@ -1049,3 +1049,37 @@ each stage.
   a11y (8 scans + 4 keyboard checks) in CI order on one fresh database; the
   seven-step trace passed all 33 assertions with no page errors; pytest 118
   passed, 20 skipped.
+
+## 2026-12-11 — Milestone 37: general support, real turns, permanent story test
+
+Closed the last honest boundary from the seven-step review and made the trace a
+permanent CI test.
+
+- **General questions now get a safe answer, not a clarification loop.** The
+  supervisor answers support hours, contact/human handoff, account or plan
+  changes, greetings, thanks and capability questions directly. It states what
+  it does not know ("I don't have verified support hours for this demo") and
+  never invents a phone number, email address or policy. Genuinely unrelated
+  requests still end as out of scope, even when they contain "help" ("help me
+  write a poem" is refused, not answered as general support). This is the
+  supervisor's documented general path, not a third specialist.
+- **Clarification Q&A is stored and shown as separate turns.** `TaskView` now
+  exposes `conversation`; `validate_input` records the customer's actual answer
+  (via `display_request`) while `request` keeps the original ask plus the detail
+  for routing. `clarify` records its question as an assistant turn. The console
+  renders each user turn and the prior clarification as its own bubble, with the
+  latest reply still in the request card. Older snapshots fall back to the
+  single request bubble.
+- **The seven-step story is now part of `workflows.mjs` and CI.** On an
+  untouched customer (`cust_004`), the suite asserts routing, the specialist,
+  the customer/policy checks, the pending approval, the single refund
+  confirmation, the visible reply, and the record restored from Activity after
+  a reload. It also runs the prompt's exact delayed-order example through
+  clarification, approval and completion, and asserts two customer turns plus
+  the preserved question. Screenshots `12-story-*.png` through
+  `17-story-*.png` are uploaded with the existing CI artifact.
+- **Tests/docs:** added API coverage for general answers and turn history;
+  pytest is now 119 passed, 20 skipped. README and the architecture doc describe
+  the general path, conversation projection and the CI trace.
+- Verified: `npm run build`; expanded workflow suite passed; smoke (24 checks)
+  and a11y (8 scans + 4 keyboard checks) passed; ruff and compileall clean.

@@ -82,9 +82,19 @@ export interface LogEntry {
   [key: string]: unknown;
 }
 
+export interface ConversationTurn {
+  role: "user" | "assistant" | string;
+  content: string;
+  /** Set on assistant turns; a clarification is kept as its own bubble. */
+  kind?: string;
+  ts?: string;
+}
+
 export interface TaskView extends TaskRecord {
   worker_results: Record<string, unknown>[];
   execution_log: LogEntry[];
   approval: Approval | null;
   memory_used: Record<string, unknown>[];
+  /** Oldest first. Missing on snapshots written by older versions. */
+  conversation?: ConversationTurn[];
 }

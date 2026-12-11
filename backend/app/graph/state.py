@@ -36,6 +36,10 @@ class WorkflowState(TypedDict, total=False):
 
     # request / conversation
     request: str
+    # The current turn as the customer typed it. ``request`` may carry the
+    # original ask plus this answer for routing, but the transcript should only
+    # show the answer once.
+    display_request: str
     conversation: Annotated[list[dict[str, Any]], _CONVERSATION]
 
     # lifecycle
