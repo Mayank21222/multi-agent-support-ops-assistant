@@ -51,6 +51,8 @@ proxy, not a human listening test.
    - At the bottom, **Save a copy** and **Restore a copy** must each announce
      their purpose, and Tab must not stop on the hidden file picker (the visible
      **Restore a copy** button opens it).
+   - After choosing a saved file, the confirmation must announce how many
+     requests and decisions it contains before anything is written.
 7. Switch theme (light/dark) and repeat steps 3–6 once; contrast is audited,
    but focus visibility and announcements can differ.
 8. Resize to a phone width (or use responsive mode at 390 px). The icon-only
@@ -89,8 +91,9 @@ fixed at the source rather than patched with an `aria-label`.
 
 ## Known limits
 
-- Animations respect `prefers-reduced-motion`, but the panel fade is not
-  suppressed in every browser's forced-colors mode.
+- Animations respect `prefers-reduced-motion`; panel fades, toasts, the select
+  menu and the pipeline pulse are also switched off under `forced-colors:
+  active`, so high-contrast mode never shows a half-painted transition.
 - The console has no authentication; the screen-reader pass does not cover
   sign-in or key management because those screens do not exist.
 - A virtual screen reader and automated checks cannot detect confusing but

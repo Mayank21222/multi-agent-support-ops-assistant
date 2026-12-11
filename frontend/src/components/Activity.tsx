@@ -96,6 +96,13 @@ export default function Activity({
   // serverless demo may forget them, but the reviewer's own copy does not.
   const [backupBusy, setBackupBusy] = useState<"save" | "restore" | null>(null);
   const [backupNote, setBackupNote] = useState<string | null>(null);
+  // Nothing is written until the reviewer confirms what the file contains.
+  const [pendingRestore, setPendingRestore] = useState<{
+    file: File;
+    snapshot: Record<string, unknown>;
+    requests: number;
+    decisions: number;
+  } | null>(null);
   const restoreInput = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
@@ -224,27 +231,58 @@ export default function Activity({
     }
   }
 
-  async function restoreCopy(file: File) {
+  /** Read the file and describe it; the reviewer still has to confirm. */
+  async function reviewCopy(file: File) {
+    setBackupNote(null);
+    setPendingRestore(null);
+    let snapshot: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("shape");
+      snapshot = parsed;
+    } catch {
+      setBackupNote("That file is not a saved copy. Choose the file you downloaded here.");
+      if (restoreInput.current) restoreInput.current.value = "";
+      return;
+    }
+    const requests = Array.isArray(snapshot.tasks) ? snapshot.tasks.length : 0;
+    const decisions = Array.isArray(snapshot.approvals) ? snapshot.approvals.length : 0;
+    if (requests === 0 && decisions === 0) {
+      setBackupNote("That file does not contain saved requests or decisions.");
+      if (restoreInput.current) restoreInput.current.value = "";
+      return;
+    }
+    setPendingRestore({ file, snapshot, requests, decisions });
+  }
+
+  async function restoreCopy() {
+    if (!pendingRestore) return;
     setBackupBusy("restore");
     setBackupNote(null);
     try {
-      const text = await file.text();
-      let snapshot: Record<string, unknown>;
-      try {
-        snapshot = JSON.parse(text) as Record<string, unknown>;
-      } catch {
-        throw new Error("That file is not a saved copy. Choose the file you downloaded here.");
-      }
-      if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
-        throw new Error("That file is not a saved copy. Choose the file you downloaded here.");
-      }
-      const result = await api<{ restored?: number }>("/admin/restore", {
-        method: "POST",
-        body: JSON.stringify({ snapshot }),
-      });
-      setBackupNote(
-        `Restored ${result.restored ?? 0} saved ${result.restored === 1 ? "record" : "records"}.`,
+      const result = await api<{ restored?: number | Record<string, number> }>(
+        "/admin/restore",
+        {
+          method: "POST",
+          body: JSON.stringify({ snapshot: pendingRestore.snapshot }),
+        },
       );
+      // The API reports a per-table breakdown; the console shows one number.
+      const total =
+        typeof result.restored === "number"
+          ? result.restored
+          : Object.values(result.restored ?? {}).reduce(
+              (sum, count) => sum + (Number(count) || 0),
+              0,
+            );
+      const requests = pendingRestore.requests;
+      const decisions = pendingRestore.decisions;
+      setBackupNote(
+        total === 0
+          ? "Those records are already saved here, so nothing needed adding."
+          : `Restored ${requests} ${requests === 1 ? "request" : "requests"} and ${decisions} ${decisions === 1 ? "decision" : "decisions"}.`,
+      );
+      setPendingRestore(null);
       // Restored rows are "earlier" records, so show them instead of leaving
       // the reviewer staring at an unchanged list.
       setIncludeEarlier(true);
@@ -452,10 +490,42 @@ export default function Activity({
             aria-label="Choose a saved copy of the records to restore"
             onChange={(event) => {
               const file = event.target.files?.[0];
-              if (file) void restoreCopy(file);
+              if (file) void reviewCopy(file);
             }}
           />
         </div>
+        {pendingRestore && (
+          <div className="activity-restore" role="group" aria-label="Confirm restoring a saved copy">
+            <p className="small">
+              <strong>{pendingRestore.file.name}</strong> contains {pendingRestore.requests}{" "}
+              {pendingRestore.requests === 1 ? "request" : "requests"} and{" "}
+              {pendingRestore.decisions} {pendingRestore.decisions === 1 ? "decision" : "decisions"}.
+              Loading it adds them next to anything already saved here.
+            </p>
+            <div className="inline-form">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void restoreCopy()}
+                disabled={backupBusy !== null}
+              >
+                {backupBusy === "restore" ? <Spinner /> : null}
+                Restore these records
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  setPendingRestore(null);
+                  setBackupNote(null);
+                  if (restoreInput.current) restoreInput.current.value = "";
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
         {backupNote && (
           <p className="muted small">
             <span role="status">{backupNote}</span>

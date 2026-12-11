@@ -3362,3 +3362,32 @@ code {
 .activity-backup .inline-form {
   margin: 0;
 }
+
+.activity-restore {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.activity-restore p {
+  margin: 0;
+  max-width: 52ch;
+  line-height: 1.45;
+}
+
+/* Forced-colors mode ignores the panel/toast fades; drop the animation so the
+   content is never left mid-fade where the mode cannot repaint it. */
+@media (forced-colors: active) {
+  .panel-enter,
+  .toast,
+  .select-menu,
+  .skeleton,
+  .pipeline-stage.is-active .pipeline-dot {
+    animation: none;
+  }
+}

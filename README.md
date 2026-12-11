@@ -208,7 +208,8 @@ policy or contact details.
   any row opens that request. Earlier saved requests stay hidden until the
   reviewer chooses **Show earlier requests**, and **Save a copy** / **Restore a
   copy** download or reload the fictional records as a JSON file, so a reviewer
-  can keep a session across a demo restart without a database. One global Refresh syncs every tab
+  can keep a session across a demo restart without a database; a chosen file is
+  summarised (requests and decisions) before anything is written. One global Refresh syncs every tab
   and never clears the conversation. A browser reload starts a new conversation,
   and **New conversation** clears the conversation and activity on screen
   without deleting server records. Pending approvals show their deadline, and a
@@ -223,7 +224,7 @@ policy or contact details.
 - Optional ChromaDB memory adapter (disabled by default).
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 140 pytest tests (120 passed, 20 skipped without a shared database) covering
+- 142 pytest tests (122 passed, 20 skipped without a shared database) covering
   approval safety and expiry, approval/refund concurrency, cross-instance task
   reads, memory isolation and pruning, queue leases and semantics, routing,
   guardrails, tools, API contracts, shared rate limiting, API-key roles, Gemini
@@ -339,7 +340,7 @@ not just the last completed one.
 .venv/bin/python -m pytest
 ```
 
-Expected: `120 passed, 20 skipped` without a shared database. Set
+Expected: `122 passed, 20 skipped` without a shared database. Set
 `TEST_SHARED_DATABASE_URL` to a Postgres URL to run the 18 shared integration
 tests that otherwise skip (runtime and HTTP). The suite uses temporary databases
 and does not touch

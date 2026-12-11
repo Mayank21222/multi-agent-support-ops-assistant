@@ -1135,3 +1135,25 @@ reviewer a way to keep the records themselves.
   either theme, and the smoke suite still passes.
 - Verified: `npm run build` (tsc + vite), smoke, a11y (8 scans + 5 keyboard
   checks), and the export/wipe/restore run above.
+
+## 2026-12-11 — Milestone 40: confirm before restore, and a round-trip test
+
+- **Restore now previews the file.** Choosing a saved copy shows its name and
+  how many requests and decisions it holds, with **Restore these records** /
+  **Cancel**; nothing is written until that confirmation. A re-restore reports
+  "Those records are already saved here" instead of a misleading count.
+- **Bug caught by driving the real UI:** `/admin/restore` returns a per-table
+  breakdown, so the first build rendered "Restored [object Object] saved
+  records". The console now sums the breakdown and speaks in requests and
+  decisions. This is why the browser check exists; the unit tests could not see
+  it.
+- **Round-trip test:** `tests/test_snapshot_roundtrip.py` exports a completed
+  request, opens a brand-new empty runtime (cold start), restores the file and
+  asserts the task, its reply and its refund row come back, and that a second
+  restore is idempotent. Junk input and unknown tables are ignored.
+- **Forced-colors mitigation:** panel fades, toasts, the select menu, the
+  skeleton shimmer and the pipeline pulse are now disabled under
+  `forced-colors: active`, removing the last documented animation gap.
+- Verified: pytest 142 (122 passed, 20 skipped), ruff, `npm run build`, smoke,
+  a11y (8 scans + 5 keyboard checks), and a headless-Chrome run of
+  preview → cancel → confirm → restored status.

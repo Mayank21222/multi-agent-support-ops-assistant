@@ -1,0 +1,77 @@
+"""Backup and restore: a saved file must survive a cold start intact.
+
+The hosted demo can lose its SQLite file between instances. `/admin/export`
+plus `/admin/restore` is the no-database recovery path the console exposes as
+**Save a copy** / **Restore a copy**, so it needs a test that actually wipes the
+storage rather than only checking the JSON shape.
+"""
+
+from __future__ import annotations
+
+from app.config import Settings
+from app.runtime import Runtime
+
+LOW = "Please refund ₹40 for invoice INV-1002 because I was overcharged."
+
+
+def _settings(tmp_path, name: str) -> Settings:
+    return Settings(
+        database_path=str(tmp_path / name / "db.sqlite"),
+        checkpoint_path=str(tmp_path / name / "cp.sqlite"),
+        llm_provider="rulebased",
+        queue_start_worker=False,
+        enable_chroma=False,
+    )
+
+
+def test_export_wipe_restore_keeps_the_request_and_reply(tmp_path):
+    first = Runtime(_settings(tmp_path, "first"), start_worker=False)
+    try:
+        created = first.run_task(user_id="cust_001", message=LOW)
+        assert created.status.value == "completed"
+        refunds_before = len(first.db.list_refunds("cust_001"))
+        assert refunds_before == 1
+        snapshot = first.export_snapshot()
+        assert len(snapshot["tasks"]) == 1
+    finally:
+        first.close()
+
+    # A cold start: same code, brand-new empty storage.
+    second = Runtime(_settings(tmp_path, "second"), start_worker=False)
+    try:
+        assert second.list_tasks() == []
+
+        restored = second.import_snapshot(snapshot)
+        assert restored["tasks"] == 1
+        assert restored["refunds"] == 1
+
+        again = second.get_task(created.task_id)
+        assert again.status is created.status
+        assert again.final_response == created.final_response
+        assert again.final_response.strip(), "a restored request must keep its reply"
+        assert len(second.db.list_refunds("cust_001")) == refunds_before
+
+        # Restoring the same file again is harmless, not a duplicate.
+        second.import_snapshot(snapshot)
+        assert len(second.list_tasks()) == 1
+        assert len(second.db.list_refunds("cust_001")) == refunds_before
+    finally:
+        second.close()
+
+
+def test_import_ignores_junk_and_unknown_tables(tmp_path):
+    runtime = Runtime(_settings(tmp_path, "junk"), start_worker=False)
+    try:
+        restored = runtime.import_snapshot(
+            {
+                "tasks": "not-a-list",
+                "not_a_table": [{"task_id": "task_0000000000000000"}],
+                "approvals": [{"approval_id": None, "unexpected_column": 1}],
+            }
+        )
+        assert restored["tasks"] == 0
+        assert restored["not_a_table"] == 0
+        # Unknown or unusable columns never reach SQL.
+        assert runtime.list_tasks() == []
+    finally:
+        runtime.close()
