@@ -287,6 +287,7 @@ async function run() {
   await waitFor(
     "document.querySelectorAll('.chat-assistant').length >= 1",
     "first reply appears",
+    60000,
   );
   const firstOutcome = await waitForAny(
     [
@@ -303,6 +304,7 @@ async function run() {
   await waitFor(
     "document.querySelectorAll('.chat-assistant').length >= 2",
     "second reply appears",
+    60000,
   );
   const secondOutcome = await waitForAny(
     [
@@ -371,11 +373,17 @@ async function run() {
   }
 
   await openTab("Activity");
-  await evaluate("document.querySelector('.select-trigger')?.focus()");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter" });
-  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter" });
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  const selectOpen = await evaluate("!!document.querySelector('.select-menu')");
+  await waitFor("!!document.querySelector('.select-trigger')", "activity filter renders");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  let selectOpen = false;
+  // A slow data refresh can steal the first keypress; retry the open once.
+  for (let attempt = 0; attempt < 2 && !selectOpen; attempt += 1) {
+    await evaluate("document.querySelector('.select-trigger')?.focus()");
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter" });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter" });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    selectOpen = await evaluate("!!document.querySelector('.select-menu')");
+  }
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
   await new Promise((resolve) => setTimeout(resolve, 150));

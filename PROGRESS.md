@@ -1083,3 +1083,7 @@ permanent CI test.
   the general path, conversation projection and the CI trace.
 - Verified: `npm run build`; expanded workflow suite passed; smoke (24 checks)
   and a11y (8 scans + 4 keyboard checks) passed; ruff and compileall clean.
+- The live a11y run exposed two timing assumptions, not app defects: a 30s cap
+  for a Gemini-seeded reply and focusing the Activity filter before the panel
+  settled. The audit now allows 60s for seeding and retries the filter open
+  once; the live audit passes.
