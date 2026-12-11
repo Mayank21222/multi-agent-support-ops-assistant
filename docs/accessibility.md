@@ -52,7 +52,10 @@ proxy, not a human listening test.
      selected value and whether the list expanded.
    - When a refund is close to its decision deadline, the warning at the top of
      the list must be announced as a status, with the Refund count and the
-     **Open Approvals** action reachable in reading order.
+     **Open Approvals** action reachable in reading order. Approvals carries the
+     same warning above its list, naming the soonest deadline.
+   - With no saved records, the empty list must offer **Restore a copy** and
+     open the same picker as the button at the bottom of the page.
    - At the bottom, **Save a copy** and **Restore a copy** must each announce
      their purpose, and Tab must not stop on the hidden file picker (the visible
      **Restore a copy** button opens it).

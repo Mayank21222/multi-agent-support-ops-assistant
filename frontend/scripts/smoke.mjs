@@ -359,6 +359,23 @@ async function main() {
   await waitFor("document.body.innerText.includes('How it works, step by step')", "guide tab renders");
   await checkPlain("guide");
 
+  // A general question must take the Support specialist branch of the
+  // seven-step workflow, not be answered by the supervisor behind the scenes.
+  await openTab("New request");
+  await sendMessage("What are your support hours?");
+  await waitFor(
+    "document.body.innerText.includes(\"don't have verified support hours\")",
+    "a general question is answered",
+  );
+  await evaluate(
+    "[...document.querySelectorAll('.task-details')].forEach((node) => (node.open = true))",
+  );
+  const supportStage = await evaluate(
+    "[...document.querySelectorAll('.pipeline-label')].some((n) => n.textContent.trim() === 'Support team')",
+  );
+  check(supportStage, "the general question is handled by the Support team");
+  await checkPlain("general question");
+
   // True phone width: no horizontal overflow.
   await send("Emulation.setDeviceMetricsOverride", {
     width: 390,

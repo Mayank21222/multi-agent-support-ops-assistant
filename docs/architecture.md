@@ -22,8 +22,9 @@ claiming LLM-quality results from a rule-based baseline.
 ```
 START
   └─ validate_input
-       └─ supervisor ──┬─ billing_worker ── validate_result ─┐
+       └─ supervisor ──┬─ billing_worker ──── validate_result ─┐
                        ├─ technical_worker ─ validate_result ─┤
+                       ├─ support_worker ── finalize           │
                        ├─ clarify ─ END                       │
                        └─ respond ─ finalize                 │
                                                              │

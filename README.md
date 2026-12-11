@@ -181,9 +181,11 @@ testable.
 
 - LangGraph `StateGraph` supervisor with structured handoffs and SQLite
   checkpointing (`langgraph-checkpoint-sqlite`).
-- Two specialists: billing and technical. General questions are answered
-directly by the supervisor within its documented scope, without inventing
-policy or contact details.
+- Three specialists, matching the published workflow: billing (refunds and
+  payments), technical (troubleshooting), and support (general questions). Each
+  has its own graph node, so the console shows who handled the request. The
+  support specialist answers only within the documented scope, without
+  inventing policy, hours or contact details.
 - Human-in-the-loop refund approval via `interrupt()` / `Command(resume=...)`.
 - Clarification questions and answers are stored as separate conversation turns,
   so the original request is never overwritten on screen or in the saved task.
@@ -226,7 +228,7 @@ policy or contact details.
 - Optional ChromaDB memory adapter (disabled by default).
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 143 pytest tests (123 passed, 20 skipped without a shared database) covering
+- 144 pytest tests (124 passed, 20 skipped without a shared database) covering
   approval safety and expiry, approval/refund concurrency, cross-instance task
   reads, memory isolation and pruning, queue leases and semantics, routing,
   guardrails, tools, API contracts, shared rate limiting, API-key roles, Gemini
@@ -342,7 +344,7 @@ not just the last completed one.
 .venv/bin/python -m pytest
 ```
 
-Expected: `123 passed, 20 skipped` without a shared database. Set
+Expected: `124 passed, 20 skipped` without a shared database. Set
 `TEST_SHARED_DATABASE_URL` to a Postgres URL to run the 18 shared integration
 tests that otherwise skip (runtime and HTTP). The suite uses temporary databases
 and does not touch
@@ -678,7 +680,7 @@ must be idempotent.
 | Decision | Why | Rejected alternative |
 |---|---|---|
 | Explicit `StateGraph` + validated routing + `Command(goto=...)` | Current guidance; handoffs are visible in code and in `route_history` | `langgraph-supervisor` (unmaintained, hides routing) |
-| Two specialists | Different tools and policies; enough to demonstrate delegation | More agents without a workflow reason |
+| Three specialists (billing, technical, support) | Different tools and policies, and the support branch makes the published workflow's general-query step real rather than implied | More agents without a workflow reason |
 | Separate approval-gate node | `interrupt()` replays the node on resume; a preparing node would recreate side effects | Preparing and interrupting in one node |
 | Server-side policy in `Toolbox` | A prompt cannot be trusted with authorization | Letting the model decide `requires_approval` |
 | Deterministic response templates | Never claim an unconfirmed refund | Let the model phrase final outcomes |

@@ -119,3 +119,50 @@ def test_import_ignores_junk_and_unknown_tables(tmp_path):
         assert runtime.list_tasks() == []
     finally:
         runtime.close()
+
+
+def test_restored_approval_decides_once_through_the_api(tmp_path):
+    """The console path, end to end: save, cold start, restore, approve once.
+
+    The unit test above calls the runtime directly. The button in the console
+    goes through HTTP, so this covers the same promise at that edge: the
+    restored approval is listed, one decision completes it, and a second
+    decision is refused instead of sending a second refund.
+    """
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    with TestClient(create_app(_settings(tmp_path, "api-first"))) as first:
+        paused = first.post(
+            "/tasks", json={"user_id": "cust_001", "message": HIGH}
+        ).json()
+        assert paused["status"] == "waiting_for_approval"
+        snapshot = first.get("/admin/export").json()
+        assert len(snapshot["refunds"]) == 0
+
+    with TestClient(create_app(_settings(tmp_path, "api-restored"))) as second:
+        assert second.get("/tasks").json() == []
+        restored = second.post("/admin/restore", json={"snapshot": snapshot})
+        assert restored.status_code == 200
+        assert restored.json()["restored"]["tasks"] == 1
+
+        waiting = second.get("/approvals/pending").json()
+        assert [item["approval_id"] for item in waiting] == [
+            paused["approval"]["approval_id"]
+        ]
+
+        decided = second.post(
+            f"/approvals/{paused['approval']['approval_id']}/decision",
+            json={"decision": "approve", "decided_by": "pytest-reviewer"},
+        )
+        assert decided.status_code == 200
+        assert decided.json()["status"] == "completed"
+        assert len(second.get("/admin/export").json()["refunds"]) == 1
+
+        again = second.post(
+            f"/approvals/{paused['approval']['approval_id']}/decision",
+            json={"decision": "approve", "decided_by": "pytest-reviewer"},
+        )
+        assert again.status_code >= 400
+        assert len(second.get("/admin/export").json()["refunds"]) == 1

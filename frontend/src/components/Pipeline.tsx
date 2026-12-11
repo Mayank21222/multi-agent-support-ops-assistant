@@ -18,6 +18,7 @@ const STAGE_FOR: Record<string, { key: string; label: string }> = {
   supervisor: { key: "supervisor", label: "Assistant" },
   billing_worker: { key: "billing", label: "Billing team" },
   technical_worker: { key: "technical", label: "Technical team" },
+  support_worker: { key: "support", label: "Support team" },
   validate_result: { key: "final_check", label: "Final check" },
   approval_gate: { key: "approval", label: "Your approval" },
   execute_refund: { key: "action", label: "Refund" },

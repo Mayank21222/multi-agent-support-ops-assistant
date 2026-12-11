@@ -21,7 +21,7 @@ const FLOW: FlowNode[] = [
     lanes: [
       { title: "Billing", text: "refunds, invoices, payments" },
       { title: "Technical", text: "crashes, sync, login, install" },
-      { title: "Help desk", text: "general questions, answered directly" },
+      { title: "Support", text: "general questions, clear answers" },
     ],
   },
   {

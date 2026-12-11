@@ -101,6 +101,13 @@ def test_general_question_is_answered_without_inventing_policy(client):
     assert "don't have verified support hours" in answered["final_response"]
     assert answered["clarification_question"] is None
 
+    # General queries are handled by the Support specialist, as the seven-step
+    # workflow describes, and the trace shows that step.
+    assert answered["worker"] == "support"
+    nodes = [entry.get("node") for entry in answered["execution_log"]]
+    assert "supervisor" in nodes and "support_worker" in nodes
+    assert "billing_worker" not in nodes and "technical_worker" not in nodes
+
     # "help" must not turn an unrelated request into a general-support answer.
     unrelated = client.post(
         "/tasks",

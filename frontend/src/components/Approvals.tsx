@@ -149,6 +149,15 @@ export default function Approvals({
     }
   }
 
+  const expiring = pending
+    .map((approval) => ({
+      approval,
+      deadline: approvalDeadline(approval.expires_at),
+    }))
+    .filter((item) => item.deadline?.urgent);
+  const overdue = expiring.filter((item) => item.deadline?.expired).length;
+  const soonest = expiring.find((item) => !item.deadline?.expired)?.deadline;
+
   return (
     <Card
       title="Approvals waiting for you"
@@ -157,6 +166,19 @@ export default function Approvals({
     >
       <ErrorBanner message={error} />
       {flash && <Notice tone="success">{flash}</Notice>}
+
+      {expiring.length > 0 && (
+        <Notice tone="warn">
+          {overdue > 0 &&
+            `${overdue} decision${overdue === 1 ? " has" : "s have"} run out before anyone decided, so no money was sent. Send ${overdue === 1 ? "that request" : "those requests"} again to retry. `}
+          {soonest &&
+            `${expiring.length - overdue} decision${
+              expiring.length - overdue === 1 ? " is" : "s are"
+            } close to running out — ${soonest.label}. Decide ${
+              expiring.length - overdue === 1 ? "it" : "them"
+            } below.`}
+        </Notice>
+      )}
 
       {loading && pending.length === 0 && <ListSkeleton rows={2} />}
       {pending.length === 0 && !loading && (

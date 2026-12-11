@@ -22,6 +22,7 @@ from .nodes import (
     finalize_node,
     memory_update_node,
     supervisor_node,
+    support_worker_node,
     technical_worker_node,
     validate_input_node,
     validate_result_node,
@@ -35,6 +36,7 @@ def build_graph(deps: GraphDeps, checkpointer: BaseCheckpointSaver | None = None
     graph.add_node("supervisor", partial(supervisor_node, deps=deps))
     graph.add_node("billing_worker", partial(billing_worker_node, deps=deps))
     graph.add_node("technical_worker", partial(technical_worker_node, deps=deps))
+    graph.add_node("support_worker", partial(support_worker_node, deps=deps))
     graph.add_node("validate_result", partial(validate_result_node, deps=deps))
     graph.add_node("approval_gate", partial(approval_gate_node, deps=deps))
     graph.add_node("execute_refund", partial(execute_refund_node, deps=deps))

@@ -1187,3 +1187,26 @@ reviewer a way to keep the records themselves.
 - Verified: pytest 143 (123 passed, 20 skipped), ruff, `npm run build`, smoke,
   a11y (8 scans + 6 keyboard checks, including the new keyboard restore), the
   reminder browser run, and the round-trip/replay tests from milestone 40.
+
+## 2026-12-11 — Milestone 42: the seven-step workflow made literal
+
+- **Support is a real specialist, not a label.** The published workflow names
+  three teams (Billing, Technical, Support). General queries used to be answered
+  inside the supervisor; they now hand off to a `support_worker` node that
+  composes the documented-scope answer, records its own log events, and is shown
+  as **Support team** in the console's step strip. Memory, preference and
+  out-of-scope replies stay with the supervisor, because no specialist does that
+  work. The smoke test now sends "What are your support hours?" and asserts the
+  Support stage appears.
+- **Approvals warns before a decision runs out.** A tab-level notice names the
+  soonest deadline, and expired rows are called out as "run out before anyone
+  decided, so no money was sent" so nobody hunts for a refund that never left.
+- **An empty Activity offers recovery.** When nothing is saved, the empty state
+  now includes **Restore a copy**, which opens the same picker as the backup
+  panel, so a refreshed demo can be brought back without scrolling.
+- **The restore path is covered through HTTP.** A new test saves a paused
+  refund, starts a second empty app, restores over `/admin/restore`, approves
+  over `/approvals/{id}/decision`, and proves exactly one refund exists and a
+  second decision is refused.
+- Verified: pytest 144 (124 passed, 20 skipped), ruff, build, smoke (including
+  the Support team assertion) and a11y 8 scans + 6 keyboard checks.

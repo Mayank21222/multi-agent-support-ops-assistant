@@ -421,6 +421,16 @@ export default function Activity({
               <strong>New request</strong> tab and it will appear here with its outcome.
             </>
           )}
+          <span className="activity-empty-restore">
+            <span className="muted small">Saved a copy earlier?</span>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => restoreInput.current?.click()}
+            >
+              Restore a copy
+            </button>
+          </span>
         </Empty>
       )}
       {feed.length > 0 && visible.length === 0 && (

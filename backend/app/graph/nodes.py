@@ -597,6 +597,21 @@ def supervisor_node(state: WorkflowState, deps: GraphDeps) -> Command:
     else:
         kind = "out_of_scope"
         direct = OUT_OF_SCOPE_REPLY
+    if kind == "general":
+        # The workflow names a Support specialist for general queries, so route
+        # to a real node: the trace then reads Assistant → Support team → Reply
+        # instead of attributing the specialist's work to the supervisor.
+        return Command(
+            goto="support_worker",
+            update={
+                **base,
+                "status": TaskStatus.RUNNING.value,
+                "active_worker": "support",
+                "direct_response": direct,
+                "response_kind": kind,
+                "facts_learned": facts_learned,
+            },
+        )
     return Command(
         goto="finalize",
         update={
@@ -604,6 +619,41 @@ def supervisor_node(state: WorkflowState, deps: GraphDeps) -> Command:
             "direct_response": direct,
             "response_kind": kind,
             "facts_learned": facts_learned,
+        },
+    )
+
+
+def support_worker_node(state: WorkflowState, deps: GraphDeps) -> Command:
+    """Support specialist: general queries that need no billing or technical tool.
+
+    It answers only from the documented scope. It never invents hours, contact
+    details or a policy, and it never touches money.
+    """
+    step = _tick(state)
+    now = utcnow_iso()
+    answer = state.get("direct_response") or _compose_general_answer(
+        state.get("request", "")
+    )
+    logs = [
+        _event(state, "support_worker", "worker_started", step),
+        _event(
+            state,
+            "support_worker",
+            "worker_completed",
+            step,
+            status="completed",
+        ),
+    ]
+    return Command(
+        goto="finalize",
+        update={
+            "status": TaskStatus.RUNNING.value,
+            "active_worker": "support",
+            "direct_response": answer,
+            "response_kind": "general",
+            "step_count": step,
+            "updated_at": now,
+            "execution_log": logs,
         },
     )
 
