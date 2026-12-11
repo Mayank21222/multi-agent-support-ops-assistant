@@ -1210,3 +1210,25 @@ reviewer a way to keep the records themselves.
   second decision is refused.
 - Verified: pytest 144 (124 passed, 20 skipped), ruff, build, smoke (including
   the Support team assertion) and a11y 8 scans + 6 keyboard checks.
+
+## 2026-12-11 — Milestone 43: restart recovery in the browser, Support scope, every deadline
+
+- **The workflow suite now survives a restarted demo.** After the seven-step
+  story, it saves a copy, reproduces what a restart does to this customer's
+  storage (the rows are gone), confirms Activity no longer lists INV-4001, then
+  restores through the same **Restore a copy** controls a person uses. It checks
+  the restored request still has its question and answer and that the refund
+  count did not change.
+- **The Support team's scope is on the Guide tab.** A short panel says it answers
+  only from the listed pages and articles, never invents hours, numbers or
+  policy, and hands money questions to Billing and fixes to Technical.
+- **Activity lists every expiring decision**, with amount, customer and its own
+  deadline, instead of only the soonest one; expired rows explain that nothing
+  was sent.
+- **The browser suites no longer trip the request limiter.** Running smoke,
+  workflows and a11y back to back from one address exhausted the 180/minute
+  budget and a11y's second request was refused (429), which looked like a UI
+  bug. CI now starts the suite server with `RATE_LIMIT_PER_MINUTE=0` and the
+  README documents the same for local runs.
+- Verified: the full sequence smoke → workflows → a11y passed on a fresh
+  database, plus pytest (144, 124 passed, 20 skipped), ruff and the build.

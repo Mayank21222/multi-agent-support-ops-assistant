@@ -176,7 +176,6 @@ export default function Activity({
       .filter((item) => item.deadline !== null && item.deadline.urgent)
       .sort((a, b) => atTime(a.approval.expires_at) - atTime(b.approval.expires_at));
   }, [pendingAll]);
-  const nextDeadline = expiringSoon[0]?.deadline ?? null;
 
   const feed = useMemo<FeedItem[]>(() => {
     const items: FeedItem[] = [
@@ -355,18 +354,30 @@ export default function Activity({
         <Metric label="Decisions made" value={totals.decisions} />
       </div>
 
-      {nextDeadline && (
+      {expiringSoon.length > 0 && (
         <div
-          className={`banner ${nextDeadline.expired ? "banner-error" : "banner-warn"} activity-deadline`}
+          className={`banner ${expiringSoon.some((item) => item.deadline?.expired) ? "banner-error" : "banner-warn"} activity-deadline`}
           role="status"
         >
-          <span>
-            {nextDeadline.expired
-              ? "A refund decision ran out before anyone decided, so no money was sent. Open Approvals to clear it."
-              : `${expiringSoon.length} refund${
-                  expiringSoon.length === 1 ? " is" : "s are"
-                } waiting for your decision — ${nextDeadline.label}.`}
-          </span>
+          <div className="activity-deadline-text">
+            <strong>
+              {expiringSoon.length === 1
+                ? "A refund decision is close to its deadline"
+                : `${expiringSoon.length} refund decisions are close to their deadlines`}
+            </strong>
+            <ul className="activity-deadline-list">
+              {expiringSoon.map(({ approval, deadline }) => (
+                <li key={approval.approval_id}>
+                  {money(approval.amount_inr)} for {approval.user_id} — {deadline?.label}
+                </li>
+              ))}
+            </ul>
+            {expiringSoon.some((item) => item.deadline?.expired) && (
+              <span className="muted small">
+                Nothing was sent for a decision that ran out, so no refund happened.
+              </span>
+            )}
+          </div>
           {onReviewApprovals && (
             <button type="button" className="btn" onClick={onReviewApprovals}>
               Open Approvals

@@ -216,6 +216,19 @@ export default function Guide() {
             </li>
           ))}
         </ol>
+        <div className="guide-scope">
+          <strong>What the Support team covers</strong>
+          <p>
+            General questions about this demo: how a refund works, where to find something, and
+            what the assistant can help with. It answers only from the pages, help articles and
+            policies listed here.
+          </p>
+          <p className="muted small">
+            It never invents opening hours, phone numbers or a policy. When the answer is not
+            written down, it says so and points you to a person. Money questions go to Billing and
+            fixes go to Technical.
+          </p>
+        </div>
         <p className="muted small guide-controls">
           <strong>Refresh</strong> only syncs the tabs with the latest updates · <strong>New conversation</strong>{" "}
           clears the conversation on screen · reloading the page also starts fresh · sun/moon toggles

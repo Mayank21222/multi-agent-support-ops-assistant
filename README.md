@@ -352,8 +352,8 @@ and does not touch
 or network access is required. `.github/workflows/ci.yml` runs the backend
 correctness lint (ruff `E9`/`F`), pytest, the console type-check/build, a real
 Chrome smoke test, the full workflow suite (including a stage-by-stage
-seven-step billing trace), and an axe-core accessibility scan on every push and
-pull request. Workflow screenshots are uploaded as an artifact for review.
+seven-step billing trace and a save → forgotten → restore recovery run), and an
+axe-core accessibility scan on every push and pull request. Workflow screenshots are uploaded as an artifact for review.
 
 ### Browser smoke test
 
@@ -378,8 +378,17 @@ non-zero on the first failed check and prints every assertion it ran.
 A second suite drives every workflow end-to-end from a fresh browser profile:
 technical routing, a small auto-approved refund, a large refund approved and
 rejected, clarification and continuation, an off-topic reply, an impossible
-refund, a new conversation, a reload, and the mobile layout. It writes a
-screenshot per state to `var/wf-screens/`.
+refund, a new conversation, a reload, the mobile layout, the stage-by-stage
+seven-step billing story, and a save → forgotten → restore recovery run. It
+writes a screenshot per state to `var/wf-screens/`.
+
+Run all three browser suites against one local server with the request limiter
+off, or the later suites inherit an exhausted minute:
+
+```bash
+DATABASE_PATH=/tmp/demo.db RATE_LIMIT_PER_MINUTE=0 \
+  .venv/bin/python -m uvicorn app.main:create_app --factory --port 8000
+```
 
 ```bash
 # API on :8000 with a fresh database, Vite on :5173, then:

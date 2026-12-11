@@ -73,6 +73,9 @@ jobs:
       CHECKPOINT_PATH: /tmp/ci-checkpoints.db
       REPORTS_PATH: /tmp/ci-reports
       LOG_JSON: "false"
+      # The three suites share one server and send hundreds of requests from the
+      # same address in a minute; the production limiter stays on by default.
+      RATE_LIMIT_PER_MINUTE: "0"
     steps:
       - uses: actions/checkout@v7
 

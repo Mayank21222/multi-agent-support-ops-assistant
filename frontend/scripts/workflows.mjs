@@ -656,6 +656,88 @@ async function main() {
   await clearToasts();
   await shot("17-story-clarified.png");
 
+  // 16. A restarted demo: storage forgets the story, the saved copy brings it
+  // back. The script cannot stop the server CI owns, so it reproduces the
+  // effect the hosted demo shows after a restart — this customer's rows are
+  // gone — then uses the same save/restore controls a person would.
+  const snapshot = await api("/api/admin/export");
+  const refundsBefore = snapshot.refunds.length;
+  check(snapshot.tasks.length >= 2, `save a copy of ${snapshot.tasks.length} requests`);
+  const purged = await evaluate(`fetch('/api/admin/users/cust_004/data', {
+    method: 'DELETE',
+  }).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })`);
+  const purgedCount = Object.values(purged.deleted ?? {}).reduce(
+    (total, value) => total + (Number(value) || 0),
+    0,
+  );
+  check(purgedCount >= 1, `the demo forgets cust_004 (${purgedCount} records)`);
+
+  const afterForget = new Promise((resolve) => {
+    const handler = (event) => {
+      if (JSON.parse(event.data).method === "Page.loadEventFired") {
+        ws.removeEventListener("message", handler);
+        resolve();
+      }
+    };
+    ws.addEventListener("message", handler);
+  });
+  await send("Page.reload", { ignoreCache: true });
+  await afterForget;
+  await waitFor("!!document.querySelector('.chat-composer textarea')", "the reloaded console renders");
+  await openTab("Activity");
+  await evaluate("document.querySelector('.toolbar-toggle')?.click()");
+  await waitFor("document.querySelectorAll('.activity-item').length > 0", "Activity loads");
+  const gone = await evaluate(
+    "[...document.querySelectorAll('.activity-item')].some((item) => item.textContent.includes('INV-4001'))",
+  );
+  check(!gone, "the forgotten request is gone from Activity");
+  await shot("18-story-forgotten.png");
+
+  await clickText(".activity-backup button", "Restore a copy");
+  await evaluate(`(() => {
+    const input = document.querySelector('.activity-backup input[type=file]');
+    const data = new DataTransfer();
+    data.items.add(new File([${JSON.stringify(JSON.stringify(snapshot))}], 'story-copy.json', {
+      type: 'application/json',
+    }));
+    input.files = data.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  await waitFor("!!document.querySelector('.activity-restore')", "the chosen copy is summarised");
+  await shot("19-story-restore-preview.png");
+  await clickText(".activity-restore button", "Restore these records");
+  await waitFor(
+    "document.querySelector('.activity-backup [role=status]')?.textContent?.match(/Restored|already saved/)",
+    "the copy is restored",
+  );
+  await pause(600);
+  await waitFor(
+    "[...document.querySelectorAll('.activity-item')].some((item) => item.textContent.includes('INV-4001'))",
+    "the forgotten request is listed again",
+  );
+  await pause(300);
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('.activity-item')]
+      .find((item) => item.textContent.includes('INV-4001'));
+    row.click();
+  })()`);
+  await waitFor(
+    `(() => {
+      const question = [...document.querySelectorAll('.chat-bubble.chat-user')]
+        .some((node) => node.textContent.includes('INV-4001'));
+      return question && document.body.innerText.includes('Confirmation number rfd_');
+    })()`,
+    "the restored request keeps its question and answer",
+  );
+  const restoredRefunds = (await api("/api/admin/export")).refunds.length;
+  check(
+    restoredRefunds === refundsBefore,
+    `restoring did not refund twice (${restoredRefunds} refund${restoredRefunds === 1 ? "" : "s"})`,
+  );
+  await clearToasts();
+  await shot("20-story-restored.png");
+
   check(pageErrors.length === 0, `no uncaught page errors (${pageErrors.join("; ") || "none"})`);
 }
 
