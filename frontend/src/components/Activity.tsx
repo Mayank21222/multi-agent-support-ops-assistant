@@ -11,6 +11,7 @@ import {
   Select,
   Spinner,
   StatusPill,
+  approvalDeadline,
   money,
   relativeTime,
   statusLabel,
@@ -69,6 +70,7 @@ export default function Activity({
   knownTasks = [],
   onOpenTask,
   onRestored,
+  onReviewApprovals,
 }: {
   /** Re-fetch when the tab becomes visible; the panel itself stays mounted. */
   active?: boolean;
@@ -79,11 +81,16 @@ export default function Activity({
   onOpenTask?: (task: TaskView) => void;
   /** Called after a restore so every panel can re-read the saved rows. */
   onRestored?: () => void;
+  /** Opens the Approvals section from the deadline reminder. */
+  onReviewApprovals?: () => void;
 }) {
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const knownRef = useRef<TaskView[]>(knownTasks);
   knownRef.current = knownTasks;
   const [approvals, setApprovals] = useState<Approval[]>([]);
+  // Every pending decision for this customer, including ones made in an earlier
+  // conversation, so the expiry reminder never under-reports.
+  const [pendingAll, setPendingAll] = useState<Approval[]>([]);
   const [kind, setKind] = useState<Kind>("all");
   const [query, setQuery] = useState("");
   // Earlier requests stay hidden by default; a reviewer opts in explicitly
@@ -131,6 +138,7 @@ export default function Activity({
           .slice(0, 200),
       );
       setApprovals(approvalFeed);
+      setPendingAll(approvalList.filter((approval) => approval.status === "pending"));
       setError(null);
     } catch (err) {
       setError((err as Error).message);
@@ -159,6 +167,16 @@ export default function Activity({
       ).length,
     };
   }, [tasks, approvals]);
+
+  // A decision that runs out while the reviewer is on Activity is easy to miss.
+  // Surface only the ones that are close to expiring, soonest first.
+  const expiringSoon = useMemo(() => {
+    return pendingAll
+      .map((approval) => ({ approval, deadline: approvalDeadline(approval.expires_at) }))
+      .filter((item) => item.deadline !== null && item.deadline.urgent)
+      .sort((a, b) => atTime(a.approval.expires_at) - atTime(b.approval.expires_at));
+  }, [pendingAll]);
+  const nextDeadline = expiringSoon[0]?.deadline ?? null;
 
   const feed = useMemo<FeedItem[]>(() => {
     const items: FeedItem[] = [
@@ -336,6 +354,26 @@ export default function Activity({
         <Metric label="Waiting on you" value={totals.waiting} />
         <Metric label="Decisions made" value={totals.decisions} />
       </div>
+
+      {nextDeadline && (
+        <div
+          className={`banner ${nextDeadline.expired ? "banner-error" : "banner-warn"} activity-deadline`}
+          role="status"
+        >
+          <span>
+            {nextDeadline.expired
+              ? "A refund decision ran out before anyone decided, so no money was sent. Open Approvals to clear it."
+              : `${expiringSoon.length} refund${
+                  expiringSoon.length === 1 ? " is" : "s are"
+                } waiting for your decision — ${nextDeadline.label}.`}
+          </span>
+          {onReviewApprovals && (
+            <button type="button" className="btn" onClick={onReviewApprovals}>
+              Open Approvals
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="toolbar">
         <input

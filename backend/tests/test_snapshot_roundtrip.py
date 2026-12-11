@@ -52,6 +52,11 @@ def test_export_wipe_restore_keeps_the_request_and_reply(tmp_path):
         assert again.status is created.status
         assert again.final_response == created.final_response
         assert again.final_response.strip(), "a restored request must keep its reply"
+        # The question and answer stay together as a readable exchange even
+        # though the checkpoint (where turns normally live) is gone.
+        assert [turn["role"] for turn in again.conversation] == ["user", "assistant"]
+        assert again.conversation[0]["content"] == created.request
+        assert again.conversation[1]["content"] == created.final_response
         assert len(second.db.list_refunds("cust_001")) == refunds_before
 
         # Restoring the same file again is harmless, not a duplicate.

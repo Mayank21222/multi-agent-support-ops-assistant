@@ -676,13 +676,33 @@ class Runtime:
             approval = self.db.get_approval(data["pending_approval_id"])
         if approval is None:
             approval = self.db.get_approval_for_task(task_id)
+        conversation = list((state or {}).get("conversation", []))
+        if not conversation:
+            # A restored backup (or any snapshot written before conversation
+            # turns existed) has no checkpoint to read turns from. Pair the
+            # saved question with its answer so a recovered request still reads
+            # as an exchange instead of a lone request bubble.
+            turns: list[dict[str, Any]] = []
+            request_text = str(data.get("request") or "").strip()
+            reply = str(data.get("final_response") or "").strip()
+            if request_text:
+                turns.append({"role": "user", "content": request_text})
+            if reply:
+                turns.append(
+                    {
+                        "role": "assistant",
+                        "content": reply,
+                        "kind": str(data.get("status") or "completed"),
+                    }
+                )
+            conversation = turns
         return TaskView(
             **data,
             worker_results=list((state or {}).get("worker_results", [])),
             execution_log=list((state or {}).get("execution_log", [])),
             approval=self._with_resume_token(approval) if approval else None,
             memory_used=list((state or {}).get("memory_used", [])),
-            conversation=list((state or {}).get("conversation", [])),
+            conversation=conversation,
         )
 
     def get_task(self, task_id: str) -> TaskView:

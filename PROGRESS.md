@@ -1163,3 +1163,27 @@ reviewer a way to keep the records themselves.
 - Verified: pytest 143 (123 passed, 20 skipped), ruff, `npm run build`, smoke,
   a11y (8 scans + 5 keyboard checks), and a headless-Chrome run of
   preview → cancel → confirm → restored status.
+
+## 2026-12-11 — Milestone 41: deadline reminder, readable restores, keyboard proof
+
+- **Activity warns about a refund that is about to expire.** Pending approvals
+  are tracked separately from the visible feed (so an earlier conversation's
+  pending refund is not missed) and any decision within `APPROVAL_TTL_HOURS`'s
+  last day is announced as a status at the top of Activity with an **Open
+  Approvals** shortcut. The copy says "3 refunds are waiting for your decision —
+  expires in 2 hours"; a browser run caught the first draft saying "2 refund
+  are waiting", which is now fixed.
+- **A restored request reads as an exchange.** The snapshot has no checkpoint,
+  so `TaskView.conversation` was empty after a restore and the API returned a
+  request without its answer. `get_task_view` now pairs the saved request with
+  its recorded reply when no turns exist; the console already renders that pair
+  as a Customer message followed by the Assistant answer.
+- **Keyboard-only restore is now a permanent check.** `a11y.mjs` reads the
+  export, focuses **Restore a copy**, presses Enter, attaches the file (a page
+  cannot script the native chooser), then uses Tab + Enter to reach and confirm
+  **Restore these records**. It also showed that a synthetic Enter without a
+  virtual key code does not activate a button in headless Chrome, so the helper
+  now sends a realistic key event.
+- Verified: pytest 143 (123 passed, 20 skipped), ruff, `npm run build`, smoke,
+  a11y (8 scans + 6 keyboard checks, including the new keyboard restore), the
+  reminder browser run, and the round-trip/replay tests from milestone 40.

@@ -209,7 +209,9 @@ policy or contact details.
   reviewer chooses **Show earlier requests**, and **Save a copy** / **Restore a
   copy** download or reload the fictional records as a JSON file, so a reviewer
   can keep a session across a demo restart without a database; a chosen file is
-  summarised (requests and decisions) before anything is written. One global Refresh syncs every tab
+  summarised (requests and decisions) before anything is written. A refund that
+  is close to its decision deadline is called out at the top of Activity with a
+  shortcut to Approvals. One global Refresh syncs every tab
   and never clears the conversation. A browser reload starts a new conversation,
   and **New conversation** clears the conversation and activity on screen
   without deleting server records. Pending approvals show their deadline, and a
@@ -390,8 +392,8 @@ baseline. Screenshots are written relative to the repository root.
 The audit injects axe-core into the built console and scans every tab in light
 and dark themes against WCAG 2.0/2.1/2.2 A and AA, including disabled controls.
 It also checks keyboard tabs (Arrow keys), the details disclosure (Enter), the
-filter listbox (Enter/Escape), accessible names, heading order and unnamed
-controls. It tolerates spent sample balances so it can run repeatedly against a
+filter listbox (Enter/Escape), a full Tab+Enter restore of a saved copy,
+accessible names, heading order and unnamed controls. It tolerates spent sample balances so it can run repeatedly against a
 reused demo database.
 
 ```bash

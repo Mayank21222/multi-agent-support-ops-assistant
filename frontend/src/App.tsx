@@ -376,6 +376,7 @@ function Console() {
               setRefreshSignal((current) => current + 1);
               void refresh();
             }}
+            onReviewApprovals={() => selectTab("approvals")}
             onOpenTask={(next) => {
               focusTask(next);
               // The request tab reuses the shared context bar, so carry the

@@ -96,6 +96,29 @@ async function evaluate(expression) {
   return result.result.value;
 }
 
+/**
+ * A real Enter press. `code` alone does not fire a button's default action in
+ * headless Chrome; the virtual key code plus a text payload does.
+ */
+async function pressEnter() {
+  await send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Enter",
+    code: "Enter",
+    text: "\r",
+    unmodifiedText: "\r",
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+  });
+  await send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+  });
+}
+
 async function waitFor(expression, label, timeout = 30000) {
   const start = Date.now();
   while (Date.now() - start < timeout) {
@@ -422,6 +445,59 @@ async function run() {
   } else {
     failures.push(`save/restore controls: ${JSON.stringify(backup)}`);
     console.error(`  FAIL save/restore controls: ${JSON.stringify(backup)}`);
+  }
+
+  // Keyboard walkthrough of restore: reach the button, activate it, load a
+  // file, then confirm with Tab + Enter. A page cannot script the native file
+  // chooser, so the file is attached programmatically after the button is
+  // pressed; every navigation and confirmation step is keyboard-only.
+  const snapshotText = await evaluate(
+    "fetch('/api/admin/export').then((response) => response.text())",
+  );
+  let keyboardRestore = false;
+  if (typeof snapshotText === "string" && snapshotText.includes('"tasks"')) {
+    await evaluate(`(() => {
+      const button = [...document.querySelectorAll('.activity-backup .inline-form button')]
+        .find((item) => item.textContent.trim() === 'Restore a copy');
+      button?.focus();
+      return true;
+    })()`);
+    await pressEnter();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await evaluate(`(() => {
+      const input = document.querySelector('.activity-backup input[type=file]');
+      const data = new DataTransfer();
+      data.items.add(new File([${JSON.stringify(snapshotText)}], 'keyboard-copy.json', {
+        type: 'application/json',
+      }));
+      input.files = data.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    await waitFor("!!document.querySelector('.activity-restore')", "restore preview appears");
+    // The hidden picker is not a Tab stop, so one Tab reaches the confirmation.
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab" });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab" });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const confirmFocused = await evaluate(
+      "document.activeElement?.textContent?.includes('Restore these records') === true",
+    );
+    await pressEnter();
+    await waitFor(
+      "document.querySelector('.activity-backup [role=status]')?.textContent?.match(/Restored|already saved/)",
+      "restore finishes from the keyboard",
+      15000,
+    );
+    keyboardRestore = confirmFocused;
+  } else {
+    failures.push("could not read the export for the keyboard restore check");
+    console.error("  FAIL could not read the export for the keyboard restore check");
+  }
+  if (keyboardRestore) {
+    console.log("  ok  Tab and Enter reach the restore confirmation and finish it");
+  } else {
+    failures.push("keyboard restore path failed");
+    console.error("  FAIL keyboard restore path failed");
   }
 
   const labels = await evaluate(

@@ -36,6 +36,8 @@ proxy, not a human listening test.
      "edit text".
    - Send a request and confirm the reply region is announced once, and that
      the per-reply **Details** control says "collapsed" / "expanded".
+   - Open a request that was restored from a saved copy: the Customer message
+     and the Assistant answer must both be present and announced in that order.
    - Open **Details** and confirm the "What happened" list is read in order,
      with no raw node or tool names.
 5. Open **Approvals**:
@@ -48,6 +50,9 @@ proxy, not a human listening test.
 6. Open **Activity**:
    - Each row must announce its status and time; the filter must announce the
      selected value and whether the list expanded.
+   - When a refund is close to its decision deadline, the warning at the top of
+     the list must be announced as a status, with the Refund count and the
+     **Open Approvals** action reachable in reading order.
    - At the bottom, **Save a copy** and **Restore a copy** must each announce
      their purpose, and Tab must not stop on the hidden file picker (the visible
      **Restore a copy** button opens it).
