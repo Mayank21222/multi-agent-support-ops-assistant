@@ -205,31 +205,7 @@ CREATE TABLE IF NOT EXISTS rate_limits (
     window_start REAL NOT NULL,
     hits INTEGER NOT NULL
 );
-
--- Optional in-app accounts. A customer profile can belong to at most one
--- account, so two signed-in people never share one customer's requests. The
--- guest demo path does not use this table at all.
-CREATE TABLE IF NOT EXISTS accounts (
-    user_id TEXT PRIMARY KEY,
-    email TEXT NOT NULL UNIQUE,
-    display_name TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'admin',
-    customer_id TEXT NOT NULL UNIQUE,
-    created_at TEXT NOT NULL,
-    last_login_at TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_accounts_customer ON accounts(customer_id);
 """
-
-
-class AccountExistsError(Exception):
-    """Raised when an email or customer profile is already claimed."""
-
-    def __init__(self, field: str, message: str):
-        super().__init__(message)
-        self.field = field
-        self.message = message
 
 
 class RefundLimitError(Exception):
@@ -1541,75 +1517,6 @@ class Database:
                 "DELETE FROM case_notes WHERE user_id=?", (user_id,)
             ).rowcount
         return counts
-
-    # -------------------------------------------------------------- accounts
-    def create_account(
-        self,
-        *,
-        user_id: str,
-        email: str,
-        display_name: str,
-        password_hash: str,
-        customer_id: str,
-        role: str = "admin",
-        now: str | None = None,
-    ) -> dict[str, Any]:
-        """Insert one account. ``email`` and ``customer_id`` are both unique."""
-        stamp = now or utcnow_iso()
-        with self._write_lock, self._connect() as conn:
-            try:
-                conn.execute(
-                    """
-                    INSERT INTO accounts
-                        (user_id, email, display_name, password_hash, role, customer_id, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (user_id, email, display_name, password_hash, role, customer_id, stamp),
-                )
-            except sqlite3.IntegrityError as exc:
-                text = str(exc).lower()
-                field = "customer" if "customer_id" in text else "email"
-                raise AccountExistsError(
-                    field,
-                    "That sample customer is already linked to an account."
-                    if field == "customer"
-                    else "An account with that email already exists.",
-                ) from exc
-        return self.get_account(user_id) or {}
-
-    def get_account(self, user_id: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM accounts WHERE user_id=?", (user_id,)
-            ).fetchone()
-        return dict(row) if row else None
-
-    def get_account_by_email(self, email: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM accounts WHERE email=?", (email,)
-            ).fetchone()
-        return dict(row) if row else None
-
-    def claimed_customers(self) -> set[str]:
-        with self._connect() as conn:
-            rows = conn.execute("SELECT customer_id FROM accounts").fetchall()
-        return {str(row["customer_id"]) for row in rows}
-
-    def count_accounts(self) -> int:
-        try:
-            with self._connect() as conn:
-                row = conn.execute("SELECT COUNT(*) AS n FROM accounts").fetchone()
-            return int(row["n"]) if row else 0
-        except sqlite3.Error:
-            return 0
-
-    def touch_account_login(self, user_id: str, now: str | None = None) -> None:
-        with self._write_lock, self._connect() as conn:
-            conn.execute(
-                "UPDATE accounts SET last_login_at=? WHERE user_id=?",
-                (now or utcnow_iso(), user_id),
-            )
 
     # --------------------------------------------------------------- test util
     def clear_business_tables(self) -> None:

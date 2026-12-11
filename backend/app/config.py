@@ -111,16 +111,6 @@ class Settings(BaseSettings):
     log_json: bool = True
     metrics_enabled: bool = True
 
-    # --- Accounts / sign-in ------------------------------------------------
-    # In-app accounts need no external identity provider: a local password hash
-    # plus a signed session token scoped to one synthetic customer profile.
-    # Set ACCOUNT_SECRET to a long random value so sessions survive a restart;
-    # without it a per-process secret is used and every restart signs everyone
-    # out (annoying, never unsafe).
-    accounts_enabled: bool = True
-    account_secret: str = ""
-    account_session_hours: int = Field(default=12, ge=1, le=720)
-
     # --- UI / API ----------------------------------------------------------
     # Optional shared keys. Use "key" for an admin key, or "key:role" where
     # role is admin/reviewer/operator. No key at all keeps the local demo open;

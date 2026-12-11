@@ -201,19 +201,12 @@ broker can deliver a message more than once.
 
 ## 9. Security notes
 
-- Two optional auth modes. `API_KEY` / `API_KEYS` is a shared-key scheme with
-  `admin`, `reviewer` and `operator` route guards, no per-user identity and no
-  key rotation UI. In-app accounts add the per-user layer without an external
-  provider: `accounts.py` stores a salted scrypt hash (PBKDF2 where scrypt is
-  unavailable), `SessionSigner` issues an HMAC token with `sub`, `role` and
-  `exp`, and the guard re-reads the account row on every request. A signed-in
-  caller is pinned to its own `customer_id`, so `X-User-Id` cannot widen it and
-  another customer's task is `404` rather than `403`. Tokens are rejected when
-  forged or expired; the account row, not the token, is the authority for role.
-- With no keys and no token the API is a public, unauthenticated demo and
+- Authentication is optional and shared-key based: `API_KEY` is an admin key,
+  `API_KEYS` accepts `key` (admin) or `key:reviewer` / `key:operator`. Routes are
+  guarded by role, but there is no per-user login, session, or key rotation UI.
+  With no keys configured the API is a public, unauthenticated demo and
   `X-User-Id` scopes customer data: task reads and writes, approval lists and
-  decisions, saved memory and continuation idempotency. Guest mode is a
-  deliberate demo affordance, so it is scoping, not authentication.
+  decisions, saved memory and continuation idempotency.
 - Prompt-injection text is treated as data; policy lives outside the model.
 - Sensitive request previews are masked/truncated in events.
 - `GEMINI_API_KEY` is read from the environment (`.env` locally, project
@@ -246,9 +239,8 @@ broker can deliver a message more than once.
 
 ## 10. What I would do next
 
-1. Add a second reviewer identity and four-eyes approval for high-value actions
-   (accounts now provide the per-user identity; guest mode still needs an
-   identity provider in front of it).
+1. Replace shared API keys with an identity provider, per-user sessions and
+   four-eyes approval for high-value actions.
 2. Move from SQLite to a shared database for multi-process deployments.
 3. Add a real ticket/CRM adapter behind the same tool interface.
 4. Add property-based tests for refund arithmetic and approval state machines.

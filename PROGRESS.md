@@ -1088,52 +1088,29 @@ permanent CI test.
   settled. The audit now allows 60s for seeding and retries the filter open
   once; the live audit passes.
 
-## 2026-12-11 — Milestone 38: real sign-in, honest storage, durable proof
+## 2026-12-11 — Milestone 38: honest storage and a recovered-reply fix
 
-Took the three suggested follow-ups and removed the remaining boundaries where
-they could be removed without a new account, key or URL.
+This console is a demo and does not need sign-in, so no account layer was kept.
+The work went into the storage limitation instead, which is the one that can
+actually mislead a reviewer.
 
-- **Per-user accounts replaced "shared key only".** `accounts.py` hashes a
-  password with scrypt (PBKDF2 where scrypt is missing) and issues an HMAC
-  session token carrying the account id, role and expiry. `POST /auth/signup`,
-  `POST /auth/login`, `GET /auth/me` and `GET /auth/profiles` are new; the
-  request guard resolves a bearer token before any route runs and rejects a
-  forged or expired one with 401 instead of silently falling back to the demo.
-  A signed-in caller is pinned to its own customer: creating a request for
-  another customer is 403, reading one is 404, `X-User-Id` cannot widen the
-  scope, and the role comes from the account row. Each of the four sample
-  customers can be claimed once. The guest demo stays open on purpose, so the
-  public demo and the browser suites still work without an account.
-- **The console has a real Sign in / Create account dialog.** Plain language
-  ("Sample customer", "8 characters or more"), focus moved into the dialog,
-  Escape closes it, Tab wraps inside it, and **Continue as guest** is always
-  offered. A signed-in session shows a name chip, locks the Customer field to
-  the account, and **Sign out** returns to guest mode. An expired token is
-  dropped and explained instead of leaving a dead console.
-- **Storage honesty.** `/health` now reports `persistence` (local / shared /
-  ephemeral) and the account count, and the console footer says the public demo
-  may forget earlier requests when it is ephemeral. Durable mode is the existing
-  `SHARED_DATABASE_URL` ledger, now documented as the one-variable upgrade with
-  `ACCOUNT_SECRET` for stable sessions.
-- **Durable mode proven end to end.** Against a local `postgres:16` container
-  (no external account), a high-value refund paused, the SQLite files were
-  deleted to simulate a cold start, and the new instance still served the task
-  from the shared snapshot. Replaying the signed token executed exactly one
-  refund. That run found a real defect: a completed replay showed the answer as
-  an empty string because a stale paused checkpoint overwrote the recorded
-  reply. `get_task_view` now only accepts a non-empty state reply, with a
-  regression test that fails without the fix.
-- **Screen-reader script.** `docs/accessibility.md` already carried the manual
-  VoiceOver/NVDA pass; it now includes the sign-in dialog (focus, labels, Escape,
-  Tab wrap, guest path) and the old "no authentication" limit is gone.
-- **Tests/docs:** added 10 account tests (hashing, tamper/expiry, isolation,
-  guest mode, duplicate claims, profile availability) and the replay-reply
-  regression; pytest is now 150 tests (130 passed, 20 skipped without a shared
-  database). README, architecture, deployment and `.env.example` describe the
-  account and persistence modes.
-- Verified: pytest 150/0 failures, ruff and compileall clean, `npm run build`
-  (tsc + vite), smoke, the full workflow suite (33 story assertions), axe
-  (8 scans + 4 keyboard paths), a browser check of sign-up → locked customer →
-  sign-out, and the durable replay above.
-- Still honest: guest mode is unauthenticated by design, there is no password
-  reset, and a manual screen-reader pass by a person is still outstanding.
+- **Storage state is now visible.** `/health` reports `persistence` as `local`,
+  `shared` or `ephemeral`, and the console footer says "This public demo may
+  forget earlier requests when the service restarts" whenever it is ephemeral.
+  Nothing claims durability the deployment does not have.
+- **Durable mode was proven end to end.** Against a local `postgres:16`
+  container (no external account, no new key), a ₹500 refund paused, the SQLite
+  files were deleted to simulate a serverless cold start, and the new instance
+  still served the task from the shared snapshot. Replaying the signed token
+  sent exactly one refund and left exactly one refund row.
+- **That run found a real defect.** A replayed approval displayed a completed
+  request with an **empty reply**: the stale paused checkpoint overwrote the
+  answer already written to the task row. `get_task_view` now only accepts a
+  non-empty checkpoint reply, and a regression test copies a paused checkpoint
+  into a fresh instance to prove it. The test fails without the fix.
+- **Tests/docs:** pytest is 140 tests (120 passed, 20 skipped without a shared
+  database). README and `docs/deployment.md` describe the `persistence` value
+  and repeat that true durability needs a shared database, not a serverless
+  `/tmp`.
+- Verified: pytest, ruff, `npm run build` (tsc + vite), smoke, workflow and
+  accessibility suites, plus the cold-start replay above.

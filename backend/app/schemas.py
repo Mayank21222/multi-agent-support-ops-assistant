@@ -327,24 +327,6 @@ class EvaluationRequest(BaseModel):
     limit: int | None = Field(default=None, ge=1, le=200)
 
 
-class AccountPublic(BaseModel):
-    """What the API may tell a caller about their own account."""
-
-    user_id: str
-    email: str
-    display_name: str
-    customer_id: str
-    role: str = "admin"
-    created_at: str | None = None
-    last_login_at: str | None = None
-
-
-class SessionResponse(BaseModel):
-    account: AccountPublic
-    token: str
-    expires_at: int
-
-
 class HealthResponse(BaseModel):
     status: str
     provider: str
@@ -364,8 +346,6 @@ class HealthResponse(BaseModel):
     shared_store: bool = False
     # "local", "shared" or "ephemeral": how long a saved request survives.
     persistence: str = "local"
-    # Number of in-app accounts that exist on this deployment.
-    accounts: int = 0
     # Providers that can actually run here, so the console never offers a
     # model it cannot reach (for example Ollama on a hosted deployment).
     eval_providers: list[str] = Field(default_factory=list)

@@ -21,15 +21,8 @@ from pydantic import BaseModel, Field
 
 from .config import Settings, get_settings
 from .observability import get_logger
-from .runtime import (
-    ConflictError,
-    InvalidCredentials,
-    NotFoundError,
-    Runtime,
-    RuntimeWorkflowError,
-)
+from .runtime import ConflictError, NotFoundError, Runtime, RuntimeWorkflowError
 from .schemas import (
-    AccountPublic,
     ApprovalDecisionRequest,
     ApprovalRecord,
     ApprovalReplayRequest,
@@ -38,7 +31,6 @@ from .schemas import (
     HealthResponse,
     JobRecord,
     MemoryFact,
-    SessionResponse,
     TaskCreateRequest,
     TaskRecord,
     TaskView,
@@ -59,24 +51,6 @@ class RestoreRequest(BaseModel):
 
 # Largest evaluation a single serverless request may run (see the guard below).
 SERVERLESS_EVAL_LIMIT = 5
-
-
-class SignUpRequest(BaseModel):
-    """Create an account and link it to one synthetic customer profile."""
-
-    email: str = Field(
-        min_length=5, max_length=200, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
-    )
-    password: str = Field(min_length=8, max_length=200)
-    display_name: str = Field(default="", max_length=60)
-    customer_id: str = Field(min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
-
-
-class SignInRequest(BaseModel):
-    email: str = Field(
-        min_length=5, max_length=200, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
-    )
-    password: str = Field(min_length=1, max_length=200)
 
 
 class ContinueTaskRequest(BaseModel):
@@ -245,29 +219,6 @@ def create_app(
             # a security boundary; identity headers only scope data.
             request.state.api_role = "admin"
 
-        # Optional in-app account session. A bearer token that does not verify is
-        # rejected outright: a stale session should prompt a fresh sign-in, not
-        # silently fall back to the open guest demo. No token means guest mode.
-        authorization = request.headers.get("authorization") or ""
-        if authorization.lower().startswith("bearer "):
-            rt = getattr(request.app.state, "runtime", None)
-            account = (
-                rt.account_from_token(authorization[7:].strip())
-                if rt is not None
-                else None
-            )
-            if account is None:
-                return harden(
-                    JSONResponse(
-                        status_code=401,
-                        content={"detail": "Your sign-in has expired. Please sign in again."},
-                    )
-                )
-            request.state.account = account
-            # The account's own role decides what it may do; a signed-in
-            # operator cannot inherit an admin key's privileges.
-            request.state.api_role = str(account.get("role") or "admin")
-
         length = request.headers.get("content-length")
         if length:
             try:
@@ -341,20 +292,13 @@ def create_app(
 
         return _dependency
 
-    def current_account(request: Request) -> dict[str, Any] | None:
-        return getattr(request.state, "account", None)
-
     def scoped_user(request: Request) -> str | None:
-        """The identity a request may act as, or ``None`` for an open demo.
+        """The caller-supplied identity, or ``None`` when it was not provided.
 
-        A signed-in account is pinned to its own customer profile, so the
-        signed-in identity always wins over a supplied ``X-User-Id`` and every
-        route that scopes data reuses this one answer. In guest mode the
-        caller-supplied header only scopes reads, as before.
+        ``list_tasks`` already scopes reads when ``X-User-Id`` is supplied. The
+        single-task routes use this helper so a caller who opts into that
+        contract cannot read a different customer's task by guessing an id.
         """
-        account = current_account(request)
-        if account is not None:
-            return str(account.get("customer_id"))
         if not auth_enabled and _settings.allow_identity_headers:
             supplied = (request.headers.get("x-user-id") or "").strip()
             return supplied if re.fullmatch(r"[a-zA-Z0-9_.-]{3,64}", supplied) else None
@@ -402,14 +346,6 @@ def create_app(
 
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
-    @app.exception_handler(InvalidCredentials)
-    async def _bad_credentials(_: Request, exc: InvalidCredentials):
-        from fastapi.responses import JSONResponse
-
-        # One message for a wrong email and a wrong password, so the endpoint
-        # cannot be used to discover which accounts exist.
-        return JSONResponse(status_code=401, content={"detail": str(exc)})
-
     @app.exception_handler(RuntimeWorkflowError)
     async def _workflow_error(_: Request, exc: RuntimeWorkflowError):
         from fastapi.responses import JSONResponse
@@ -426,48 +362,6 @@ def create_app(
     def health(rt: Runtime = Depends(get_runtime)) -> HealthResponse:
         return HealthResponse(**rt.health())
 
-    # ------------------------------------------------------------------- auth
-    @app.get("/auth/profiles")
-    def auth_profiles(rt: Runtime = Depends(get_runtime)) -> list[dict[str, Any]]:
-        """The sample customers a new account can claim, and which are taken."""
-        if not _settings.accounts_enabled:
-            return []
-        return rt.account_profiles()
-
-    @app.post("/auth/signup", response_model=SessionResponse)
-    def auth_signup(
-        payload: SignUpRequest, rt: Runtime = Depends(get_runtime)
-    ) -> SessionResponse:
-        account, token, expires = rt.sign_up(
-            email=payload.email,
-            password=payload.password,
-            display_name=payload.display_name,
-            customer_id=payload.customer_id,
-        )
-        return SessionResponse(
-            account=AccountPublic(**account), token=token, expires_at=expires
-        )
-
-    @app.post("/auth/login", response_model=SessionResponse)
-    def auth_login(
-        payload: SignInRequest, rt: Runtime = Depends(get_runtime)
-    ) -> SessionResponse:
-        account, token, expires = rt.sign_in(
-            email=payload.email, password=payload.password
-        )
-        return SessionResponse(
-            account=AccountPublic(**account), token=token, expires_at=expires
-        )
-
-    @app.get("/auth/me", response_model=AccountPublic)
-    def auth_me(request: Request) -> AccountPublic:
-        account = current_account(request)
-        if account is None:
-            raise HTTPException(
-                status_code=401, detail="Sign in to see your account details."
-            )
-        return AccountPublic(**account)
-
     # ------------------------------------------------------------------ tasks
     @app.post("/tasks", response_model=TaskView)
     def create_task(
@@ -480,10 +374,7 @@ def create_app(
         if scoped is not None and payload.user_id != scoped:
             raise HTTPException(
                 status_code=403,
-                detail=(
-                    "That request is for a different customer than the one you are "
-                    "signed in as."
-                ),
+                detail="You cannot create a request for another customer.",
             )
         return rt.run_task(
             user_id=payload.user_id,

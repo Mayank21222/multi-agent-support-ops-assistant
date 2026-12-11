@@ -20,7 +20,6 @@ const DEFAULT_MESSAGE = EXAMPLES[1].text;
 export default function NewRequest({
   thread,
   userId,
-  lockedUserId,
   caseId,
   focusTaskId,
   focusNonce,
@@ -30,8 +29,6 @@ export default function NewRequest({
 }: {
   thread: TaskView[];
   userId: string;
-  /** Set when signed in: the account owns this customer, so it cannot change. */
-  lockedUserId?: string | null;
   caseId: string;
   /** Task opened from Activity; the conversation scrolls to it and marks it. */
   focusTaskId?: string | null;
@@ -112,20 +109,9 @@ export default function NewRequest({
     <div className="chat-shell">
       <Card>
         <div className="chat-context" aria-label="Conversation context">
-          {lockedUserId ? (
-            <Labeled label="Customer" hint="from your account">
-              <input
-                value={lockedUserId}
-                readOnly
-                aria-readonly="true"
-                title="Signed-in accounts always use their own customer."
-              />
-            </Labeled>
-          ) : (
-            <Labeled label="Customer" hint="who is asking">
-              <input value={userId} onChange={(event) => onUserChange(event.target.value)} />
-            </Labeled>
-          )}
+          <Labeled label="Customer" hint="who is asking">
+            <input value={userId} onChange={(event) => onUserChange(event.target.value)} />
+          </Labeled>
           <Labeled label="Case" hint="optional — we'll create one">
             <input
               value={caseId}
@@ -134,9 +120,7 @@ export default function NewRequest({
             />
           </Labeled>
           <span className="muted small chat-context-note">
-            {lockedUserId
-              ? "Your account can only send requests for its own customer."
-              : userId.trim().length < 3
+            {userId.trim().length < 3
               ? "Enter a customer reference with at least 3 characters before sending."
               : "Kept on screen until you reload or start a new conversation."}
           </span>

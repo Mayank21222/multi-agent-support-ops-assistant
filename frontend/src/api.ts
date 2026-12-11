@@ -1,8 +1,6 @@
 // Thin HTTP client. All workflow logic belongs to the FastAPI service; the
 // console only renders responses and forwards reviewer decisions.
 
-import { clearToken, getToken } from "./auth";
-
 const BASE = (import.meta.env.VITE_API_BASE ?? "/api").replace(/\/$/, "");
 const KEY_STORAGE = "support-ops.api-key";
 const DEFAULT_TIMEOUT_MS = 130_000;
@@ -121,14 +119,6 @@ export async function api<T>(
   if (apiKey) {
     headers["X-API-Key"] = apiKey;
   }
-  // Sign-in endpoints must work with a stale token still in storage, otherwise
-  // an expired session would block the request that replaces it.
-  const token = path.startsWith("/auth/login") || path.startsWith("/auth/signup")
-    ? null
-    : getToken();
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
 
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -148,12 +138,6 @@ export async function api<T>(
   }
 
   if (!response.ok) {
-    // An expired or revoked session must not leave the console pretending to be
-    // signed in: drop the token and let the app fall back to guest mode with a
-    // plain explanation. A failed sign-in (no token yet) is left alone.
-    if (response.status === 401 && token) {
-      clearToken("expired");
-    }
     let detail: unknown = response.statusText;
     try {
       const body = await response.json();
