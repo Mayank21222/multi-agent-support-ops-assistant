@@ -166,3 +166,83 @@ def test_restored_approval_decides_once_through_the_api(tmp_path):
         )
         assert again.status_code >= 400
         assert len(second.get("/admin/export").json()["refunds"]) == 1
+
+
+def test_seven_step_refund_story_through_the_api(tmp_path):
+    """The published seven-step workflow, end to end over HTTP.
+
+    1. Customer sends a message asking for a refund.
+    2. The supervisor routes it to the billing specialist.
+    3. The billing specialist checks the customer and policy.
+    4. The refund waits for a human because it is above the limit.
+    5. The human approves it.
+    6. The refund is sent once and a reply with a confirmation number is
+       returned.
+    7. The conversation and status are saved, and a restored copy still reads
+       as the same exchange without sending a second refund.
+    """
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    with TestClient(create_app(_settings(tmp_path, "story-first"))) as first:
+        # 1-4: the request pauses for approval.
+        paused = first.post(
+            "/tasks",
+            json={
+                "user_id": "cust_004",
+                "message": "My order was delayed. Can I get a ₹500 refund for invoice INV-4001?",
+            },
+        ).json()
+        assert paused["status"] == "waiting_for_approval"
+        assert paused["route"] == "billing_worker"
+        assert paused["worker"] == "billing"
+        assert paused["approval"]["status"] == "pending"
+        assert paused["approval"]["amount_inr"] == 500
+        tools = [
+            entry.get("data", {}).get("tool")
+            for entry in paused["execution_log"]
+            if entry.get("event") == "tool_call"
+        ]
+        assert "lookup_customer" in tools
+        assert "prepare_refund" in tools
+
+        # 5-6: approving sends exactly one refund and completes the task.
+        decided = first.post(
+            f"/approvals/{paused['approval']['approval_id']}/decision",
+            json={"decision": "approve", "decided_by": "pytest-reviewer"},
+        ).json()
+        assert decided["status"] == "completed"
+        assert "Confirmation number rfd_" in decided["final_response"]
+        assert len(first.get("/admin/export").json()["refunds"]) == 1
+        assert [turn["role"] for turn in decided["conversation"]] == [
+            "user",
+            "assistant",
+        ]
+
+        snapshot = first.get("/admin/export").json()
+
+    # 7: a fresh instance forgets everything, then the saved copy restores it.
+    with TestClient(create_app(_settings(tmp_path, "story-restored"))) as second:
+        assert second.get("/tasks").json() == []
+        restored = second.post("/admin/restore", json={"snapshot": snapshot})
+        assert restored.status_code == 200
+        assert restored.json()["restored"]["tasks"] >= 1
+
+        task = second.get(f"/tasks/{paused['task_id']}").json()
+        assert task["status"] == "completed"
+        assert task["final_response"] == decided["final_response"]
+        assert [turn["role"] for turn in task["conversation"]] == [
+            "user",
+            "assistant",
+        ]
+        assert task["conversation"][0]["content"].endswith("INV-4001?")
+        assert len(second.get("/admin/export").json()["refunds"]) == 1
+
+        # A second decision is refused rather than refunding twice.
+        again = second.post(
+            f"/approvals/{paused['approval']['approval_id']}/decision",
+            json={"decision": "approve", "decided_by": "pytest-reviewer"},
+        )
+        assert again.status_code >= 400
+        assert len(second.get("/admin/export").json()["refunds"]) == 1

@@ -1255,3 +1255,19 @@ reviewer a way to keep the records themselves.
 - Verified: pytest 144 (124 passed, 20 skipped), ruff, build, the full local
   smoke → workflows → a11y sequence on a fresh database with the limiter off,
   and the live accessibility audit against the deployed site.
+
+## 2026-12-11 — Milestone 45: seven-step workflow proven in code and screenshots
+
+- Added `test_seven_step_refund_story_through_the_api`, which runs all seven
+  steps of the published workflow over HTTP and asserts each one: the supervisor
+  routes to billing, the customer and policy are checked, the refund waits for
+  approval, approving sends exactly one refund with a confirmation number, the
+  conversation holds both turns, a fresh instance forgets everything, the saved
+  copy restores the same exchange, and a second decision is refused.
+- The workflow suite (workflows.mjs) now produces 20 screenshots covering
+  technical routing, a small auto-approved refund, a large refund approved and
+  rejected, clarification and continuation, an off-topic reply, an impossible
+  refund, a new conversation, a reload, the mobile layout, the stage-by-stage
+  seven-step billing story, and the save → forgotten → restore recovery run.
+  The full run passed on a fresh database with the request limiter off.
+- Test count is now 145 (125 passed, 20 skipped without a shared database).
