@@ -888,6 +888,44 @@ class Runtime:
             for item in self.db.list_approvals(status, limit, user_id=user_id, offset=offset)
         ]
 
+    def _apply_stored_proposal(
+        self,
+        approval: ApprovalRecord,
+        *,
+        approve: bool,
+        decided_by: str,
+        note: str,
+    ) -> TaskView | None:
+        """Finish a pending approval whose checkpoint is gone.
+
+        A backup restored with **Restore a copy** (or a serverless instance that
+        lost its SQLite file) has the approval row and the proposal it stored,
+        but no paused graph. Replaying the stored proposal keeps the decision
+        usable without re-running the workflow. Returns ``None`` when the row
+        does not carry enough information, so the caller can report the usual
+        conflict.
+        """
+        proposal_data = (approval.context or {}).get("proposal")
+        if not isinstance(proposal_data, dict) or not proposal_data:
+            return None
+        task = self.db.get_task(approval.task_id)
+        if task is None:
+            return None
+        return self._apply_replayed_decision(
+            task_id=task.task_id,
+            user_id=task.user_id,
+            case_id=task.case_id,
+            request_text=task.request,
+            proposal_data=proposal_data,
+            provider=task.provider,
+            approval_amount=approval.amount_inr,
+            expires_at=approval.expires_at,
+            memory_snapshot=None,
+            approve=approve,
+            decided_by=decided_by,
+            note=note,
+        )
+
     def decide_approval(
         self,
         approval_id: str,
@@ -938,6 +976,15 @@ class Runtime:
                 )
             snapshot = self.graph.get_state(config)
             if "approval_gate" not in (snapshot.next or ()):
+                # The approval row survived (a restored backup, or a cold start
+                # that lost the checkpoint) but the paused graph did not. Apply
+                # the decision from the proposal stored on the approval instead
+                # of stranding a pending decision forever.
+                rebuilt = self._apply_stored_proposal(
+                    approval, approve=approve, decided_by=decided_by, note=note
+                )
+                if rebuilt is not None:
+                    return rebuilt
                 raise ConflictError("This request is no longer waiting for a decision.")
             self.db.add_event(
                 task.task_id,

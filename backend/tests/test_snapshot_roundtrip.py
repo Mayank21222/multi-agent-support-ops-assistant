@@ -8,10 +8,13 @@ storage rather than only checking the JSON shape.
 
 from __future__ import annotations
 
+import pytest
+
 from app.config import Settings
 from app.runtime import Runtime
 
 LOW = "Please refund ₹40 for invoice INV-1002 because I was overcharged."
+HIGH = "Please refund ₹500 for invoice INV-1001 because I was double charged."
 
 
 def _settings(tmp_path, name: str) -> Settings:
@@ -55,6 +58,42 @@ def test_export_wipe_restore_keeps_the_request_and_reply(tmp_path):
         second.import_snapshot(snapshot)
         assert len(second.list_tasks()) == 1
         assert len(second.db.list_refunds("cust_001")) == refunds_before
+    finally:
+        second.close()
+
+
+def test_restored_pending_approval_can_still_be_decided(tmp_path):
+    """A backup taken while a refund waits must remain decidable.
+
+    The graph checkpoint is not part of the snapshot, so the restored approval
+    has no paused workflow. The stored proposal has to carry the decision.
+    """
+    first = Runtime(_settings(tmp_path, "pending"), start_worker=False)
+    try:
+        paused = first.run_task(user_id="cust_001", message=HIGH)
+        assert paused.status.value == "waiting_for_approval"
+        approval_id = paused.approval.approval_id
+        snapshot = first.export_snapshot()
+    finally:
+        first.close()
+
+    second = Runtime(_settings(tmp_path, "pending-restored"), start_worker=False)
+    try:
+        second.import_snapshot(snapshot)
+        restored = second.get_task(paused.task_id)
+        assert restored.status.value == "waiting_for_approval"
+
+        decided = second.decide_approval(
+            approval_id, approve=True, decided_by="pytest-reviewer"
+        )
+        assert decided.status.value == "completed"
+        assert decided.final_response.strip()
+        assert len(second.db.list_refunds("cust_001")) == 1
+
+        # A second decision is still refused rather than refunding twice.
+        with pytest.raises(Exception):
+            second.decide_approval(approval_id, approve=True, decided_by="pytest-reviewer")
+        assert len(second.db.list_refunds("cust_001")) == 1
     finally:
         second.close()
 

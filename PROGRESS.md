@@ -1151,9 +1151,15 @@ reviewer a way to keep the records themselves.
   request, opens a brand-new empty runtime (cold start), restores the file and
   asserts the task, its reply and its refund row come back, and that a second
   restore is idempotent. Junk input and unknown tables are ignored.
+- **A restored pending approval can still be decided.** The snapshot has no
+  LangGraph checkpoint, so the restored approval had no paused graph and the
+  decision used to fail with "no longer waiting". `decide_approval` now falls
+  back to the proposal stored on the approval row and finishes the decision
+  through the same review gate, still executing exactly one refund. The test
+  fails without the fallback.
 - **Forced-colors mitigation:** panel fades, toasts, the select menu, the
   skeleton shimmer and the pipeline pulse are now disabled under
   `forced-colors: active`, removing the last documented animation gap.
-- Verified: pytest 142 (122 passed, 20 skipped), ruff, `npm run build`, smoke,
+- Verified: pytest 143 (123 passed, 20 skipped), ruff, `npm run build`, smoke,
   a11y (8 scans + 5 keyboard checks), and a headless-Chrome run of
   preview → cancel → confirm → restored status.

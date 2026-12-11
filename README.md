@@ -224,7 +224,7 @@ policy or contact details.
 - Optional ChromaDB memory adapter (disabled by default).
 - 41-task evaluation dataset with a reproducible runner and generated
   JSON/Markdown reports.
-- 142 pytest tests (122 passed, 20 skipped without a shared database) covering
+- 143 pytest tests (123 passed, 20 skipped without a shared database) covering
   approval safety and expiry, approval/refund concurrency, cross-instance task
   reads, memory isolation and pruning, queue leases and semantics, routing,
   guardrails, tools, API contracts, shared rate limiting, API-key roles, Gemini
@@ -340,7 +340,7 @@ not just the last completed one.
 .venv/bin/python -m pytest
 ```
 
-Expected: `122 passed, 20 skipped` without a shared database. Set
+Expected: `123 passed, 20 skipped` without a shared database. Set
 `TEST_SHARED_DATABASE_URL` to a Postgres URL to run the 18 shared integration
 tests that otherwise skip (runtime and HTTP). The suite uses temporary databases
 and does not touch
